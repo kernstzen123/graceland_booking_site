@@ -1391,6 +1391,28 @@ button {
   cursor: not-allowed;
 }
 
+/* Landscape tablets: with tickets added the payment panel is taller than the screen. "Complete sale"
+   stays pinned to the bottom of the screen (above the tab bar when it shows), so staff never have to
+   scroll to reach it. */
+@media (orientation: landscape) and (min-width: 801px) {
+  .walkin-submit {
+    position: sticky;
+    bottom: 0.75rem;
+    z-index: 1;
+    box-shadow: 0 0 0 0.75rem var(--white);
+  }
+}
+
+@media (orientation: landscape) and (min-width: 801px) and (max-width: 1023px) {
+  .walkin-checkout {
+    top: calc(56px + 1rem);
+  }
+
+  .walkin-submit {
+    bottom: calc(var(--tabbar-height) + 0.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 .walkin-receipt {
   max-width: 640px;
   margin: 0 auto;

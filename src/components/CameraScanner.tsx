@@ -156,7 +156,7 @@ export function CameraScanner({ paused, onCode, onStatus }: { paused: boolean; o
 
   return (
     <div style={{ position: 'relative', marginTop: '1rem' }}>
-      <div style={{ position: 'relative', overflow: 'hidden', borderRadius: 16, background: '#020617', aspectRatio: '1 / 1' }}>
+      <div className="camera-scanner-view" style={{ position: 'relative', overflow: 'hidden', borderRadius: 16, background: '#020617', aspectRatio: '1 / 1' }}>
         <video ref={videoRef} autoPlay muted playsInline style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
         <canvas ref={canvasRef} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
         {detectorKind === 'polyfill' && (

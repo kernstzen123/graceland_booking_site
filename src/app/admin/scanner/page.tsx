@@ -74,6 +74,7 @@ export default function Scanner() {
   const busy = useRef(false);
   const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanBuffer = useRef(createScanBuffer());
+  const resultRef = useRef<HTMLDivElement | null>(null);
   const [focusLost, setFocusLost] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
 
@@ -378,6 +379,14 @@ export default function Scanner() {
     return next;
   });
 
+  // In portrait the booking appears below the controls: bring it on screen. (In landscape it is beside them.)
+  const cardOpen = view.kind === 'card' || view.kind === 'notice';
+  useEffect(() => {
+    if (!cardOpen || !resultRef.current) return;
+    if (window.matchMedia('(orientation: landscape) and (min-width: 860px)').matches) return;
+    resultRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [cardOpen]);
+
   // ── Handheld scanner (keyboard input) ───────────────────────────────────
 
   useEffect(() => {
@@ -561,8 +570,9 @@ export default function Scanner() {
   const remaining = card ? Math.max(0, card.card.people - card.card.checkedIn) : 0;
 
   return (
-    <main style={{ minHeight: '100vh', background: '#0f172a', color: 'white', padding: '1rem', paddingBottom: '20vh' }}>
-      <div style={{ maxWidth: 680, margin: '0 auto' }}>
+    <main className="scanner-main" style={{ minHeight: '100vh', background: '#0f172a', color: 'white', padding: '1rem' }}>
+      <div className="scanner-wrap">
+        <div className="scanner-controls">
 
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -661,10 +671,14 @@ export default function Scanner() {
 
         {/* Camera (only in camera mode, so it is fully off otherwise) */}
         {mode === 'camera' && <CameraScanner paused={view.kind !== 'idle'} onCode={enqueue} onStatus={setMessage} />}
+        </div>
+
+        {/* Results: beside the controls in landscape, below them in portrait */}
+        <div className="scanner-result" ref={resultRef}>
 
         {/* Ready panel for the handheld scanner */}
         {mode === 'handheld' && view.kind === 'idle' && (
-          <div style={{ marginTop: '1rem', borderRadius: 16, border: '2px solid #1e40af', background: '#0b1a33', padding: '2.5rem 1rem', textAlign: 'center' }}>
+          <div className="scanner-ready" style={{ marginTop: '1rem', borderRadius: 16, border: '2px solid #1e40af', background: '#0b1a33', padding: '2.5rem 1rem', textAlign: 'center' }}>
             <p style={{ fontSize: '3rem', lineHeight: 1 }} aria-hidden="true">⌁</p>
             <h2 style={{ fontSize: '1.8rem', marginTop: 8 }}>Ready to scan</h2>
             <p style={{ color: '#94a3b8', marginTop: 6 }}>Scan the booking QR code with the handheld scanner.</p>
@@ -683,12 +697,12 @@ export default function Scanner() {
 
         {/* Booking card */}
         {card && (
-          <section aria-label="Booking" style={{ marginTop: '1rem', borderRadius: 16, overflow: 'hidden', border: `3px solid ${blocker ? (remaining === 0 && card.card.active && card.card.visitDate === today ? '#f59e0b' : '#ef4444') : '#10b981'}`, background: '#111c33', animation: 'fadeIn 0.2s ease-out' }}>
+          <section aria-label="Booking" className="scanner-card" style={{ marginTop: '1rem', borderRadius: 16, overflow: 'hidden', border: `3px solid ${blocker ? (remaining === 0 && card.card.active && card.card.visitDate === today ? '#f59e0b' : '#ef4444') : '#10b981'}`, background: '#111c33', animation: 'fadeIn 0.2s ease-out' }}>
             <div style={{ padding: '0.7rem 1rem', fontWeight: 900, letterSpacing: 1, background: blocker ? (remaining === 0 && card.card.active && card.card.visitDate === today ? '#b45309' : '#b91c1c') : '#047857' }}>
               {blocker ? (remaining === 0 && card.card.active && card.card.visitDate === today ? 'ALL CHECKED IN' : card.card.visitDate !== today && card.card.active ? 'WRONG DATE' : 'CANNOT CHECK IN') : 'READY TO CHECK IN'}
               {card.offline && <span style={{ float: 'right', fontSize: '0.7rem', fontWeight: 700, opacity: 0.85 }}>OFFLINE COPY · last sync {formatTime(syncStatus.lastSync)}</span>}
             </div>
-            <div style={{ padding: '1rem 1.1rem' }}>
+            <div className="scanner-card-body" style={{ padding: '1rem 1.1rem 0.5rem' }}>
               <h2 style={{ fontSize: '1.9rem', lineHeight: 1.15 }}>{card.card.customerName}</h2>
               <p style={{ color: '#94a3b8', marginTop: 4 }}>
                 {card.card.reference} · {shortDate(card.card.visitDate)} · {card.card.partySlot ? <strong style={{ color: '#f9a8d4' }}>Birthday party {card.card.partySlot}</strong> : 'Day visit'}
@@ -732,9 +746,12 @@ export default function Scanner() {
                 <p role="status" style={{ marginTop: 10, padding: '0.75rem', borderRadius: 10, fontWeight: 800, background: card.outcome.ok ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)', color: card.outcome.ok ? '#6ee7b7' : '#fca5a5' }}>{card.outcome.text}</p>
               )}
               {blocker && !card.outcome && <p style={{ marginTop: 10, color: remaining === 0 && card.card.active ? '#fcd34d' : '#fca5a5', fontWeight: 700 }}>{blocker}</p>}
+            </div>
 
+            {/* The buttons stay at the bottom of the card, always on screen (the details above scroll if long). */}
+            <div className="scanner-card-actions" style={{ padding: '0.75rem 1.1rem 1rem', borderTop: '1px solid #1e293b', background: '#111c33' }}>
               {!blocker && !card.outcome?.ok && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <button aria-label="One fewer" onClick={() => setCount(Math.max(1, card.count - 1))} disabled={card.count <= 1} style={{ width: 52, height: 52, borderRadius: 12, border: 'none', fontSize: '1.6rem', fontWeight: 900, background: '#334155', color: 'white', cursor: 'pointer' }}>−</button>
                     <span style={{ minWidth: 44, textAlign: 'center', fontSize: '1.6rem', fontWeight: 900 }} aria-live="polite">{card.count}</span>
@@ -746,15 +763,49 @@ export default function Scanner() {
                 </div>
               )}
 
-              <button onClick={showIdle} style={{ width: '100%', marginTop: 12, padding: '0.8rem', borderRadius: 10, border: '1px solid #475569', background: 'transparent', color: '#cbd5e1', fontWeight: 700, cursor: 'pointer' }}>
+              <button onClick={showIdle} style={{ width: '100%', marginTop: !blocker && !card.outcome?.ok ? 10 : 0, padding: '0.8rem', borderRadius: 10, border: '1px solid #475569', background: 'transparent', color: '#cbd5e1', fontWeight: 700, cursor: 'pointer' }}>
                 {card.outcome?.ok ? 'Next scan' : 'Close'}
               </button>
             </div>
           </section>
         )}
+        </div>
       </div>
 
       <style>{`
+        /* Portrait (phones, tablets upright): one column. */
+        .scanner-wrap { max-width: 680px; margin: 0 auto; }
+        .scanner-main { padding-bottom: 20vh !important; }
+        /* Landscape tablets: controls on the left, the booking on the right, sized to fit the screen so the
+           Check in button never needs scrolling to. --scanner-chrome is the height taken by the admin bars. */
+        @media (orientation: landscape) and (min-width: 860px) {
+          .scanner-main { --scanner-chrome: 2rem; padding-bottom: 1rem !important; }
+          .scanner-wrap { max-width: 1280px; display: grid; grid-template-columns: minmax(300px, 0.85fr) minmax(0, 1.15fr); gap: 1.25rem; align-items: start; }
+          .scanner-result { position: sticky; top: 1rem; }
+          .scanner-result > :first-child { margin-top: 0 !important; }
+          .scanner-ready { min-height: calc(100dvh - var(--scanner-chrome) - 6rem); display: flex; flex-direction: column; justify-content: center; }
+          .scanner-card { display: flex; flex-direction: column; max-height: calc(100dvh - var(--scanner-chrome)); }
+          .scanner-card-body { overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+          .scanner-card-actions { flex: 0 0 auto; }
+          .camera-scanner-view { aspect-ratio: 4 / 3 !important; max-height: calc(100dvh - var(--scanner-chrome) - 19rem); margin: 0 auto; }
+        }
+        @media (orientation: landscape) and (min-width: 860px) {
+          /* A soft edge above the buttons shows there is more to scroll to in the details. */
+          .scanner-card-actions { box-shadow: 0 -10px 14px -10px rgba(0, 0, 0, 0.7); }
+        }
+        /* Short landscape screens (most 7–10" tablets): tighter text so more of the booking shows above the buttons. */
+        @media (orientation: landscape) and (min-width: 860px) and (max-height: 620px) {
+          .scanner-card h2 { font-size: 1.45rem !important; }
+          .scanner-card-body { padding-top: 0.7rem !important; }
+          .scanner-card-body > div:first-of-type { margin-top: 8px !important; padding: 0.5rem 0.75rem !important; }
+          .scanner-card-body > div:first-of-type p:last-child { font-size: 1.2rem !important; }
+          .scanner-card-actions { padding-top: 0.55rem !important; padding-bottom: 0.65rem !important; }
+        }
+        /* Below 1024px wide the admin top bar (56px) and bottom tab bar (64px) are on screen too. */
+        @media (orientation: landscape) and (min-width: 860px) and (max-width: 1023px) {
+          .scanner-main { --scanner-chrome: calc(56px + 64px + 2rem + env(safe-area-inset-bottom, 0px)); }
+          .scanner-result { top: calc(56px + 1rem); }
+        }
         @keyframes fadeIn {
           from { opacity: 0; transform: translateY(-8px); }
           to { opacity: 1; transform: translateY(0); }
