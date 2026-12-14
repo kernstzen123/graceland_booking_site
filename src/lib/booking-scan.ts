@@ -3,6 +3,8 @@ import { supabase } from '@/lib/supabase';
 import { verifyQrToken } from '@/lib/qr-token';
 import { BOOKING_CARD_SELECT, bookingIsActive, buildBookingCard, type BookingCard, type BookingCardRow } from '@/lib/booking-card';
 import { generateTicketsAndSendEmail } from '@/lib/ticketing';
+import { bestScanMatch, readScanClaims, scannedToken, MIN_DAMAGED_CODE_LENGTH } from '@/lib/handheld-scanner';
+import { johannesburgToday } from '@/lib/opening-rules';
 
 /**
  * Finding the booking behind whatever the gate scanned or typed: the booking's
@@ -16,19 +18,72 @@ import { generateTicketsAndSendEmail } from '@/lib/ticketing';
  * Its signature proves which booking that is; whether anyone can be checked in
  * is then decided by the booking itself (its current date and status).
  */
-export type ScanTarget = { bookingId: string } | { mealUid: string } | { error: string };
+export type ScanTarget = { bookingId: string } | { mealUid: string; mealToken?: string } | { error: string };
 
-/** The signed code inside a scanned value: the QR codes hold the scanner link with ?token=…, typed values are used as they are. */
+/** The signed code inside a scanned value (see scannedToken). */
 export function tokenFromScan(value: string) {
-  const trimmed = value.trim();
-  try { return new URL(trimmed).searchParams.get('token') || trimmed; } catch { return trimmed; }
+  return scannedToken(value);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAGE = 1000;
+
+/** Every row of a query, a page at a time (the database returns at most 1000 rows per request). */
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await page(from, from + PAGE - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE) return rows;
+  }
+}
+
+type Candidate = { token: string | null; target: { bookingId: string } | { mealUid: string; mealToken: string } };
+
+/**
+ * A handheld scan that is not exactly any issued code: usually a character or two
+ * changed on the way in (see handheld-scanner.ts). It is compared with the codes
+ * issued for today's bookings and meal vouchers, and with those of the booking it
+ * names if that part came through readable. Only codes this system issued can
+ * match, and only when nearly every character agrees, so a made-up code opens
+ * nothing.
+ */
+export async function recoverScannedCode(token: string): Promise<Exclude<ScanTarget, { error: string }> | null> {
+  if (token.length < MIN_DAMAGED_CODE_LENGTH) return null;
+  const today = johannesburgToday();
+  const named = readScanClaims(token)?.bid;
+  const bookingIds = typeof named === 'string' && UUID.test(named) ? [named] : [];
+  const [bookings, tickets, meals] = await Promise.all([
+    allRows<{ id: string; qr_token: string | null }>((from, to) => supabase.from('bookings').select('id,qr_token').eq('visit_date', today).range(from, to)),
+    allRows<{ booking_id: string; qr_token: string | null }>((from, to) => supabase.from('tickets').select('booking_id,qr_token').eq('visit_date', today).range(from, to)),
+    allRows<{ meal_uid: string; qr_token: string | null }>((from, to) => supabase.from('meal_vouchers').select('meal_uid,qr_token').eq('visit_date', today).range(from, to)),
+  ]);
+  for (const id of bookingIds) {
+    const [booking, bookingTickets, bookingMeals] = await Promise.all([
+      allRows<{ id: string; qr_token: string | null }>((from, to) => supabase.from('bookings').select('id,qr_token').eq('id', id).range(from, to)),
+      allRows<{ booking_id: string; qr_token: string | null }>((from, to) => supabase.from('tickets').select('booking_id,qr_token').eq('booking_id', id).range(from, to)),
+      allRows<{ meal_uid: string; qr_token: string | null }>((from, to) => supabase.from('meal_vouchers').select('meal_uid,qr_token').eq('booking_id', id).range(from, to)),
+    ]);
+    bookings.push(...booking); tickets.push(...bookingTickets); meals.push(...bookingMeals);
+  }
+  const candidates: Candidate[] = [
+    ...bookings.map(row => ({ token: row.qr_token, target: { bookingId: row.id } })),
+    ...tickets.map(row => ({ token: row.qr_token, target: { bookingId: row.booking_id } })),
+    ...meals.map(row => ({ token: row.qr_token, target: { mealUid: row.meal_uid, mealToken: row.qr_token || '' } })),
+  ];
+  const sameTarget = (a: Candidate['target'], b: Candidate['target']) => ('bookingId' in a && 'bookingId' in b && a.bookingId === b.bookingId) || ('mealUid' in a && 'mealUid' in b && a.mealUid === b.mealUid);
+  const match = bestScanMatch(token, candidates, sameTarget);
+  if (!match) return null;
+  console.warn(`Recognised a handheld scan with ${match.edits} character(s) out of place (case and - / _ aside) as ${'bookingId' in match.target ? `booking ${match.target.bookingId}` : `meal voucher ${match.target.mealUid}`}`);
+  return match.target;
 }
 
 export async function resolveScanCode(input: { token?: string; ticketUid?: string; reference?: string }): Promise<ScanTarget> {
   const token = input.token ? tokenFromScan(input.token) : '';
   if (token) {
     const claims = verifyQrToken(token, { ignoreExpiry: true });
-    if (!claims) return { error: 'This QR code is not valid.' };
+    if (!claims) return (await recoverScannedCode(token)) || { error: 'This QR code is not valid.' };
     if (claims.type === 'meal') return { mealUid: claims.tid };
     if (claims.type === 'booking') {
       const { data: booking, error } = await supabase.from('bookings').select('id,qr_token').eq('id', claims.bid).maybeSingle();

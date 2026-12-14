@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import type { BookingCard } from '@/lib/booking-card';
+import { bestScanMatch, scannedToken, MIN_DAMAGED_CODE_LENGTH } from '@/lib/handheld-scanner';
 
 const DB_NAME = 'graceland-scanner';
 const DB_VERSION = 3;
@@ -444,8 +445,7 @@ function withLocalCounts(booking: OfflineBooking, tickets: OfflineTicket[]): Off
  */
 export async function lookupBookingLocally(code: string): Promise<OfflineBooking | null> {
   const db = await initDB();
-  let value = code.trim();
-  try { value = new URL(value).searchParams.get('token') || value; } catch { /* not a URL */ }
+  const value = scannedToken(code);
   // A ticket code or ID is matched first, in its own read, then the booking is read in one go.
   const ticket = await lookupTicket(value);
   const t = tx(db, ['bookings', 'tickets'], 'readonly');
@@ -458,6 +458,18 @@ export async function lookupBookingLocally(code: string): Promise<OfflineBooking
   // A ticket code from an earlier email (its ticket since replaced or re-signed) still names its booking.
   const signedFor = !booking ? qrBookingId(value) : null;
   if (signedFor) booking = await reqToPromise(bookingStore.get(signedFor)) as OfflineBooking | undefined;
+  // A handheld scan with a character or two changed on the way in: the booking whose issued code it nearly matches (see bestScanMatch).
+  if (!booking && value.length >= MIN_DAMAGED_CODE_LENGTH) {
+    const [allBookings, allTickets] = await Promise.all([
+      reqToPromise(bookingStore.getAll()) as Promise<OfflineBooking[]>,
+      reqToPromise(ticketStore.getAll()) as Promise<OfflineTicket[]>,
+    ]);
+    const match = bestScanMatch(value, [
+      ...allBookings.map(row => ({ token: row.qrToken, target: row.bookingId })),
+      ...allTickets.map(row => ({ token: row.qr_token, target: row.booking_id })),
+    ]);
+    if (match) booking = await reqToPromise(bookingStore.get(match.target)) as OfflineBooking | undefined;
+  }
   if (!booking) return null;
   return withLocalCounts(booking, await bookingTickets(ticketStore, booking.reference));
 }

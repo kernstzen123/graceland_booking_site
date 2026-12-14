@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { requireAdmin, AdminAuthError } from '@/lib/admin-auth';
 import { verifyQrToken } from '@/lib/qr-token';
+import { recoverScannedCode, tokenFromScan } from '@/lib/booking-scan';
 
 export async function POST(request: Request) {
   try {
@@ -15,8 +16,13 @@ export async function POST(request: Request) {
     let mealUid = token;
     
     // Check if it's a full QR token
-    if (token.includes('.')) {
-      const claims = verifyQrToken(token);
+    if (typeof token === 'string' && token.includes('.')) {
+      let claims = verifyQrToken(tokenFromScan(token));
+      // A handheld scan with a character or two changed on the way in: the voucher's issued code, when it is recognised.
+      if (!claims) {
+        const recovered = await recoverScannedCode(tokenFromScan(token));
+        if (recovered && 'mealUid' in recovered && recovered.mealToken) claims = verifyQrToken(recovered.mealToken);
+      }
       if (!claims) {
         return NextResponse.json({ error: 'Invalid or expired QR code' }, { status: 400 });
       }
