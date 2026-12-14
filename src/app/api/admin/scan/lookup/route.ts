@@ -16,7 +16,8 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const target = await resolveScanCode({ token: cleanText(body.token, 1000), ticketUid: cleanText(body.ticketUid, 80), reference: cleanText(body.reference, 80) });
     if ('error' in target) return NextResponse.json({ success: false, error: target.error });
-    if ('mealUid' in target) return NextResponse.json({ success: true, mealUid: target.mealUid });
+    // A meal voucher whose scan was recognised despite a damaged character comes back with its issued code, for the kitchen redemption.
+    if ('mealUid' in target) return NextResponse.json({ success: true, mealUid: target.mealUid, ...(target.mealToken ? { mealToken: target.mealToken } : {}) });
     const found = await loadBookingCard(target.bookingId);
     if (!found) return NextResponse.json({ success: false, error: 'Booking not found.' });
     return NextResponse.json({ success: true, booking: found.card, lastCheckInAt: found.lastCheckInAt });

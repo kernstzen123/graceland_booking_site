@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { buildBookingCard, checkInBlocker, type BookingCardRow } from '@/lib/booking-card';
-import { classifyScan, createScanBuffer, SCAN_KEY_GAP_MS } from '@/lib/handheld-scanner';
+import { bestScanMatch, classifyScan, createScanBuffer, scanDistance, scannedToken, SCAN_KEY_GAP_MS } from '@/lib/handheld-scanner';
 import { createBookingQrToken, createQrToken, verifyQrToken } from '@/lib/qr-token';
 import { bookingEmailBody, bookingSummaryLines, createBookingPdf } from '@/lib/booking-email';
 
@@ -116,6 +116,63 @@ describe('handheld scanner input', () => {
     // What a scanner set to another keyboard layout typically sends.
     expect(classifyScan('https;//www.example.co.za/admin/scanner_token=abc')).toBe('garbled');
     expect(classifyScan('hello there')).toBe('garbled');
+  });
+
+  it('still sends a long code with characters changed on the way in, for the server to recognise', () => {
+    const booking = createBookingQrToken('11111111-1111-4111-8111-111111111111', 'BK-2026-ABCD1234', '2026-12-05');
+    const link = `https://www.example.co.za/admin/scanner?token=${booking}`;
+    expect(classifyScan(link.toLowerCase())).toBe('code');
+    expect(classifyScan(link.replace(':', ';').replace('?', '/'))).toBe('code');
+    expect(scannedToken(link.replace(':', ';').replace('?', '/'))).toBe(booking);
+    expect(scannedToken(link.toUpperCase())).toBe(booking.toUpperCase());
+    expect(scannedToken(booking)).toBe(booking);
+    expect(scannedToken('TKT-1A2B3C4D')).toBe('TKT-1A2B3C4D');
+  });
+
+  it('ends a scan on Enter and also swallows a second end key straight after (CR LF)', () => {
+    const buffer = createScanBuffer();
+    expect(type(buffer, 'TKT-1A2B3C4D', 1000)).toBe('TKT-1A2B3C4D');
+    const end = 1000 + 13 * 5;
+    expect(buffer.active(end + 5)).toBe(true);
+    expect(buffer.key('Enter', end + 5)).toBeNull();
+    expect(buffer.active(end + SCAN_KEY_GAP_MS + 10)).toBe(false);
+  });
+
+  it('keeps a scan together through a short Bluetooth pause', () => {
+    const buffer = createScanBuffer();
+    let at = 0;
+    for (const key of 'TKT-1A2B') buffer.key(key, at += 5);
+    at += 600;
+    for (const key of '3C4D') buffer.key(key, at += 5);
+    expect(buffer.key('Enter', at + 5)).toBe('TKT-1A2B3C4D');
+  });
+});
+
+describe('recognising a damaged handheld scan', () => {
+  const a = createBookingQrToken('11111111-1111-4111-8111-111111111111', 'BK-2026-ABCD1234', '2026-12-05');
+  const b = createBookingQrToken('22222222-2222-4222-8222-222222222222', 'BK-2026-ZZZZ9999', '2026-12-05');
+  const candidates = [{ token: a, target: 'A' }, { token: b, target: 'B' }, { token: null, target: 'C' }];
+
+  it('counts missing, extra and changed characters, and stops early when far apart', () => {
+    expect(scanDistance('abcdef', 'abcdef', 3)).toBe(0);
+    expect(scanDistance('abcdef', 'abdef', 3)).toBe(1);
+    expect(scanDistance('abcdef', 'abxcdeff', 3)).toBe(2);
+    expect(scanDistance('abcdef', 'uvwxyz', 3)).toBe(4);
+    expect(scanDistance('abc', 'abcdefgh', 3)).toBe(4);
+  });
+
+  it('finds the issued code despite case, - / _ and a few missing characters', () => {
+    expect(bestScanMatch(a.toLowerCase().replace(/_/g, '-'), candidates)?.target).toBe('A');
+    expect(bestScanMatch(a.slice(0, 80) + a.slice(83), candidates)?.target).toBe('A');
+    expect(bestScanMatch(b.toUpperCase(), candidates)?.target).toBe('B');
+  });
+
+  it('matches nothing for a code that was never issued, a short value, or two equally close codes', () => {
+    const other = createBookingQrToken('11111111-1111-4111-8111-111111111111', 'BK-2026-ABCD1234', '2026-12-05');
+    expect(bestScanMatch(other, candidates)).toBeNull();
+    expect(bestScanMatch('TKT-1A2B3C4D', candidates)).toBeNull();
+    expect(bestScanMatch(a, [{ token: a, target: 'A' }, { token: a, target: 'B' }])).toBeNull();
+    expect(bestScanMatch(a, [{ token: a, target: 'A' }, { token: a, target: 'A' }])?.target).toBe('A');
   });
 });
 

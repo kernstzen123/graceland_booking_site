@@ -239,7 +239,7 @@ export default function Scanner() {
           body: JSON.stringify(lookupBody(code)),
         });
         const data = await response.json();
-        if (data.mealUid) return redeemMeal(code);
+        if (data.mealUid) return redeemMeal(data.mealToken || code);
         if (data.success) { card = data.booking; lastCheckInAt = data.lastCheckInAt || null; }
         else if (response.status < 500 && response.status !== 429) refusal = data.error || 'Booking not found.';
       } catch (error) {
@@ -394,7 +394,8 @@ export default function Scanner() {
       const target = event.target as HTMLElement | null;
       // Typing in the search box is ordinary typing, not a scan.
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-      const now = performance.now();
+      // When the key was pressed, not when this page got round to it: a busy moment must not split a scan in two.
+      const now = event.timeStamp || performance.now();
       const wasScanning = scanBuffer.current.active(now);
       const scanned = scanBuffer.current.key(event.key, now);
       if (scanned) {
