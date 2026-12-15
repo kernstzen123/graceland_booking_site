@@ -15,6 +15,19 @@ import { SupportContact } from '@/components/SupportContact';
 import { SiteFooter } from '@/components/SiteFooter';
 import { BANK_DETAILS } from '@/lib/business-details';
 
+/** How long the return page shows "Confirming your payment…" before saying confirmation is taking longer than usual. */
+const STILL_CONFIRMING_AFTER_MS = 3 * 60 * 1000;
+/** After this the return page stops checking by itself ("Check again" still works). */
+const STOP_CHECKING_AFTER_MS = 30 * 60 * 1000;
+
+/** Whether PayFast's confirmation has reached us and the booking is paid. */
+async function paymentConfirmed(reference: string, signal?: AbortSignal): Promise<boolean> {
+  const response = await fetch(`/api/bookings/status?reference=${encodeURIComponent(reference)}`, { cache: 'no-store', signal });
+  if (!response.ok) return false;
+  const data = await response.json();
+  return data.paymentState === 'PAID';
+}
+
 export default function Home() {
   useEffect(() => {
     // Supabase may return invite/recovery tokens to the site root when the
@@ -50,6 +63,27 @@ export default function Home() {
   const [serverAmountDue, setServerAmountDue] = useState<number | null>(null);
   const [prices, setPrices] = useState<PriceList>(DEFAULT_PRICES);
   const paymentPollingActive = useRef(false);
+  const [checkingAgain, setCheckingAgain] = useState(false);
+  const [checkAgainNote, setCheckAgainNote] = useState('');
+
+  /** "Check again" on the still-confirming page. */
+  const checkAgain = async () => {
+    if (!reference || checkingAgain) return;
+    setCheckingAgain(true);
+    setCheckAgainNote('');
+    try {
+      if (await paymentConfirmed(reference)) {
+        paymentPollingActive.current = false;
+        setStep(8);
+      } else {
+        setCheckAgainNote('Not confirmed yet. Please try again in a few minutes. Do not pay again.');
+      }
+    } catch {
+      setCheckAgainNote('Could not check right now. Please try again in a moment.');
+    } finally {
+      setCheckingAgain(false);
+    }
+  };
   const idempotencyKey = useRef('');
 
   useEffect(() => {
@@ -92,76 +126,55 @@ export default function Home() {
     const statusParam = params.get('status');
     const returnedReference = params.get('reference');
     if ((statusParam === 'processing' || statusParam === 'success') && returnedReference) {
+      // PayFast only sends the customer back here after a successful payment. Its confirmation to
+      // our server (which marks the booking paid and emails the QR code) can arrive a little later,
+      // and until it does an earlier failed attempt or a hold that ran out while they were paying
+      // can still show on the booking. So this page waits for PAID and never says the payment
+      // failed: that would invite paying twice. It shows success as soon as the booking is paid
+      // (the email follows on its own), and if confirmation takes long it says so calmly.
       let cancelled = false;
       paymentPollingActive.current = true;
       const controller = new AbortController();
+      const startedAt = Date.now();
+      let nextCheck: number | undefined;
       const renderConfirmationState = window.setTimeout(() => {
         if (!cancelled) {
           setReference(returnedReference);
           setStep(9);
         }
       }, 0);
-      // Restore customer details from sessionStorage (persisted before the PayFast redirect)
-      // so the retry flow works without the status API exposing PII.
-      const restoreFromSession = () => {
-        try {
-          const saved = window.sessionStorage.getItem('graceland-booking-context');
-          if (saved) {
-            const ctx = JSON.parse(saved);
-            if (ctx.customerDetails) setCustomerDetails(ctx.customerDetails);
-            if (ctx.selectedDate) setSelectedDate(ctx.selectedDate);
-            if (ctx.amountDue && Number(ctx.amountDue) > 0) setServerAmountDue(Number(ctx.amountDue));
-          }
-        } catch { /* sessionStorage may be unavailable */ }
-      };
       const checkStatus = async () => {
-        if (!paymentPollingActive.current) return;
+        if (cancelled || !paymentPollingActive.current) return;
+        const waited = Date.now() - startedAt;
         try {
-          const response = await fetch(`/api/bookings/status?reference=${encodeURIComponent(returnedReference)}`, {
-            cache: 'no-store',
-            signal: controller.signal,
-          });
-          if (!response.ok) return;
-          const data = await response.json();
-          if (!cancelled && (data.paymentState === 'FAILED' || data.paymentState === 'EXPIRED')) {
-            paymentPollingActive.current = false;
-            setPaymentFailure({ expired: data.paymentState === 'EXPIRED', message: data.paymentState === 'EXPIRED' ? 'The payment window expired before PayFast confirmed your payment.' : 'PayFast reported that the payment did not complete.' });
-            if (data.amountDue && Number(data.amountDue) > 0) setServerAmountDue(Number(data.amountDue));
-            if (data.visitDate) setSelectedDate(data.visitDate);
-            restoreFromSession();
-            setStep(10);
+          if (await paymentConfirmed(returnedReference, controller.signal)) {
+            if (!cancelled) {
+              paymentPollingActive.current = false;
+              setStep(8);
+            }
             return;
           }
-          if (!cancelled && data.ready) {
-            paymentPollingActive.current = false;
-            setStep(8);
-          }
         } catch (error) {
-          // The dev server or network can restart while PayFast confirmation
-          // is pending. Keep polling quietly until the component is gone.
-          if (!cancelled && error instanceof DOMException && error.name !== 'AbortError') return;
+          if (error instanceof DOMException && error.name === 'AbortError') return;
+          // The network can drop for a moment while confirmation is pending: keep checking.
         }
+        if (cancelled) return;
+        if (waited >= STILL_CONFIRMING_AFTER_MS) setStep(current => (current === 9 ? 11 : current));
+        if (waited >= STOP_CHECKING_AFTER_MS) {
+          paymentPollingActive.current = false;
+          return;
+        }
+        nextCheck = window.setTimeout(checkStatus, waited >= STILL_CONFIRMING_AFTER_MS ? 15000 : 3000);
       };
       checkStatus();
-      const interval = window.setInterval(checkStatus, 2500);
-      const timeout = window.setTimeout(() => {
-        if (!cancelled) {
-          paymentPollingActive.current = false;
-          setPaymentFailure({ expired: false, message: 'We could not confirm the payment within five minutes.' });
-          restoreFromSession();
-          setStep(10);
-        }
-      }, 5 * 60 * 1000);
       return () => {
         cancelled = true;
         paymentPollingActive.current = false;
         controller.abort();
         window.clearTimeout(renderConfirmationState);
-        window.clearInterval(interval);
-        window.clearTimeout(timeout);
+        if (nextCheck !== undefined) window.clearTimeout(nextCheck);
       };
     } else if (statusParam === 'cancel') {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Initializing from URL params on page load after PayFast redirect; this is not derived state.
       if (returnedReference) setReference(returnedReference);
       setPaymentFailure({ expired: false, message: 'The PayFast payment was cancelled before it was completed.' });
       setStep(10);
@@ -451,10 +464,10 @@ export default function Home() {
           </p>
           <div style={{ backgroundColor: '#ecfdf5', padding: '1.5rem', borderRadius: '0.5rem', marginBottom: '2rem', border: '1px solid #a7f3d0' }}>
             <p style={{ fontSize: '1.1rem', color: '#065f46' }}>
-              <strong>Your payment is confirmed. Your individual QR-code tickets will be emailed to the address provided during booking.</strong>
+              <strong>Your payment is confirmed. Your booking QR code will be emailed to the address provided during booking.</strong>
             </p>
             <p style={{ marginTop: '0.5rem', color: '#065f46' }}>
-              Please check your inbox and spam folder. If you purchased any tables or huts, they have been assigned directly to your adult entrance tickets.
+              It is one QR code for your whole booking: show it at the gate. The email also lists everything you booked, including any tables or huts. It can take a few minutes to arrive, so please check your inbox and spam folder.
             </p>
             {voucherRemainingBalance !== null && <p style={{ marginTop: '0.75rem', color: '#065f46' }}>Voucher balance remaining: <strong>R {voucherRemainingBalance.toFixed(2)}</strong></p>}
           </div>
@@ -470,9 +483,29 @@ export default function Home() {
         <div className="card" style={{ maxWidth: '600px', margin: '0 auto', textAlign: 'center', padding: '3rem 2rem' }}>
           <h2 style={{ fontSize: '2rem', marginBottom: '1.5rem', color: 'var(--primary)' }}>Confirming your payment…</h2>
           <p style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>
-            PayFast has returned you to Graceland Venues. We are waiting for the secure payment confirmation and preparing your QR-code tickets.
+            PayFast has returned you to Graceland Venues. We are waiting for the secure payment confirmation from PayFast, which usually takes a few seconds. Please do not pay again or close this page yet.
           </p>
           <p style={{ color: 'var(--text-muted)' }}>This page will continue automatically. Booking reference: <strong>{reference}</strong></p>
+        </div>
+      )}
+
+      {step === 11 && (
+        <div className="card" style={{ maxWidth: '600px', margin: '0 auto', textAlign: 'center', padding: '3rem 2rem' }}>
+          <h2 style={{ fontSize: '2rem', marginBottom: '1.5rem', color: 'var(--primary)' }}>Still confirming your payment</h2>
+          <p style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>
+            PayFast has not sent us the payment confirmation yet. This sometimes takes a little longer. <strong>Please do not pay again.</strong>
+          </p>
+          <p style={{ marginBottom: '1rem' }}>
+            As soon as the payment is confirmed, your booking QR code is emailed to you. This page also keeps checking and updates by itself.
+          </p>
+          <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem' }}>
+            If money was taken from your account and you have not received your QR code within an hour, contact us with booking reference <strong>{reference}</strong>.
+          </p>
+          <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" disabled={checkingAgain} onClick={checkAgain}>{checkingAgain ? 'Checking…' : 'Check again'}</button>
+          </div>
+          {checkAgainNote && <p style={{ marginTop: '1rem', color: 'var(--text-muted)' }}>{checkAgainNote}</p>}
+          <SupportContact compact />
         </div>
       )}
 
