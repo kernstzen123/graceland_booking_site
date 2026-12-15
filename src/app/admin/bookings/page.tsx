@@ -12,6 +12,7 @@ import { seatsNeeded, staffNoteText } from '@/lib/booking-edit';
 import { spotLabel } from '@/lib/seating';
 import { IMPORTED_PAYMENT_METHODS, isImportedPaymentRow, PAYMENT_STATE_LABELS, voucherRefundAmount } from '@/lib/imported-payments';
 import { bookingBalance } from '@/lib/daily-summary';
+import { paymentLabel } from '@/lib/payment-labels';
 
 type Customer = { first_name: string; last_name: string; email: string; phone: string };
 type Payment = { id: string; amount: number; method: string; status: string; provider_reference: string | null; created_at: string };
@@ -69,6 +70,14 @@ function BookingsPage() {
   const { confirm, dialog } = useConfirm();
   const [refundAllState, setRefundAllState] = useState<RefundAllState | null>(null);
   const token = async () => (await supabaseBrowser.auth.getSession()).data.session?.access_token || '';
+  // Refunds and permanent deletion are for admins only: other roles do not see those buttons.
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    (async () => {
+      const response = await fetch('/api/admin/me', { headers: { Authorization: `Bearer ${await token()}` }, cache: 'no-store' });
+      if (response.ok) setIsAdmin((await response.json()).role === 'ADMIN');
+    })().catch(() => undefined);
+  }, []);
   // The list holds one page of slim rows; the full booking loads when it is opened.
   const load = useCallback(async (options: { page?: number; search?: string; status?: string; date?: string } = {}) => {
     const params = new URLSearchParams({ page: String(options.page ?? 1) });
@@ -264,7 +273,7 @@ function BookingsPage() {
     {toast && <div role="status" style={{ position: 'fixed', top: 24, right: 24, left: 24, zIndex: 20, background: '#065f46', color: 'white', padding: '1rem 1.25rem', borderRadius: 10, textAlign: 'center' }}>✓ {toast}</div>}
     <PageHeader eyebrow="Bookings" title="All bookings" description="Search, filter and manage every booking." actions={<>
       <label style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>Refund all for <input aria-label="Refund all date" type="date" value={refundDate} onChange={event => setRefundDate(event.target.value)} style={{ padding: 8, marginLeft: 4 }} /></label>
-      <button className="btn" onClick={refundAll} disabled={busy === 'refund-all-preview'} style={{ color: '#b91c1c', border: '1px solid #b91c1c' }}>{busy === 'refund-all-preview' ? 'Checking bookings…' : 'Refund all for date'}</button>
+      {isAdmin && <button className="btn" onClick={refundAll} disabled={busy === 'refund-all-preview'} style={{ color: '#b91c1c', border: '1px solid #b91c1c' }}>{busy === 'refund-all-preview' ? 'Checking bookings…' : 'Refund all for date'}</button>}
       <button className="btn btn-primary" onClick={() => { setExportMode('all'); setExportFrom(''); setExportTo(''); setShowExport(true); }} style={{ gap: 6 }}><DownloadIcon size={15} /> Export to Excel</button>
     </>} />
     {/* ── Export Modal ─── */}
@@ -297,7 +306,7 @@ function BookingsPage() {
       </form>
     </div>
     {attentionCount > 0 && statusFilter !== 'ATTENTION' && <div className="callout callout-danger" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-      <p style={{ margin: 0, flex: '1 1 260px' }}><strong>{attentionCount} booking{attentionCount === 1 ? ' needs' : 's need'} attention.</strong> Money was received for {attentionCount === 1 ? 'a booking that' : 'bookings that'} could not be confirmed automatically.</p>
+      <p style={{ margin: 0, flex: '1 1 260px' }}><strong>{attentionCount} booking{attentionCount === 1 ? ' needs' : 's need'} attention.</strong> A payment or proof of payment arrived that could not be handled automatically. Open {attentionCount === 1 ? 'it' : 'each one'} to see what happened and what to do.</p>
       <button type="button" className="btn btn-danger" onClick={() => { setStatusFilter('ATTENTION'); setSelected(null); }}>Show {attentionCount === 1 ? 'it' : 'them'}</button>
     </div>}
     {message && <p style={{ color: 'var(--text-muted)', marginBottom: '1rem' }}>{message}</p>}
@@ -311,7 +320,7 @@ function BookingsPage() {
           <button className="btn" disabled={page * pageSize >= total} onClick={() => reload(page + 1)} style={{ border: '1px solid var(--border-color)' }}>Older →</button>
         </div>}
       </div>
-      {selected && <BookingDetail booking={selected} onAction={action} onSaveEdit={saveEdit} onRecordPayment={recordPayment} onRemovePayment={removePayment} />}
+      {selected && <BookingDetail booking={selected} isAdmin={isAdmin} onAction={action} onSaveEdit={saveEdit} onRecordPayment={recordPayment} onRemovePayment={removePayment} />}
     </div>
     {refundAllState && <RefundAllDialog state={refundAllState} working={busy === 'refund-all'} onConfirm={confirmRefundAll} onClose={() => { if (busy !== 'refund-all') setRefundAllState(null); }} />}
     {dialog}
@@ -396,7 +405,7 @@ type SeatOption = { id: string; number: string; type: string; capacity: number; 
 /** The price list grouped for the item dropdowns. */
 const ITEM_GROUPS = [...new Set(EDITABLE_ITEMS.map(item => item.group))].map(group => ({ group, items: EDITABLE_ITEMS.filter(item => item.group === group) }));
 
-function BookingDetail({ booking, onAction, onSaveEdit, onRecordPayment, onRemovePayment }: { booking: Booking; onAction: (action: Action, ticketId?: string, deductionPercentage?: number) => void; onSaveEdit: (edit: Record<string, unknown>) => Promise<string>; onRecordPayment: (entry: PaymentEntry) => Promise<string>; onRemovePayment: (paymentId: string, label: string) => void }) {
+function BookingDetail({ booking, isAdmin, onAction, onSaveEdit, onRecordPayment, onRemovePayment }: { booking: Booking; isAdmin: boolean; onAction: (action: Action, ticketId?: string, deductionPercentage?: number) => void; onSaveEdit: (edit: Record<string, unknown>) => Promise<string>; onRecordPayment: (entry: PaymentEntry) => Promise<string>; onRemovePayment: (paymentId: string, label: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -531,7 +540,7 @@ function BookingDetail({ booking, onAction, onSaveEdit, onRecordPayment, onRemov
       <p><strong>Total:</strong> R {Number(booking.total_amount).toFixed(2)}</p>
       <p><strong>People:</strong> {booking.people_count}</p>
       {spots.length > 0 && <p><strong>Seating:</strong> {spots.map(s => `${s?.type === 'hut' ? 'Hut' : 'Table'} ${s?.number}`).join(', ')}{holdExpired(booking) ? ' (released: hold expired)' : ''}</p>}
-      <p><strong>Payment:</strong> {booking.payment_method || 'Pending'}</p>
+      <p><strong>Payment:</strong> {paymentLabel(booking)}</p>
       {booking.refunded_at && <p><strong>Voucher issued:</strong> {new Date(booking.refunded_at).toLocaleString()}</p>}
     </div>
     <h3 style={{ marginTop: '1.5rem' }}>Items</h3>
@@ -553,10 +562,10 @@ function BookingDetail({ booking, onAction, onSaveEdit, onRecordPayment, onRemov
       {isEditable(booking) && <button className="btn btn-primary" onClick={startEditing}>Edit booking</button>}
       {(isPaid || isHoldingUnpaid(booking)) && !booking.voucher_issued && <button className="btn btn-primary" onClick={() => onAction('resend_tickets')}>Send booking QR</button>}
       {!isPaid && !isCancelled && <button className="btn" onClick={() => onAction('mark_paid')} style={{ border: '1px solid var(--border-color)' }}>Mark paid</button>}
-      {isPaid && !booking.voucher_issued && <button className="btn" style={{ color: '#b91c1c', border: '1px solid #b91c1c' }} onClick={() => setShowRefundModal(true)}>Voucher refund</button>}
+      {isAdmin && isPaid && !booking.voucher_issued && <button className="btn" style={{ color: '#b91c1c', border: '1px solid #b91c1c' }} onClick={() => setShowRefundModal(true)}>Voucher refund</button>}
       {!isPaid && booking.status !== 'PAYMENT_PENDING' && <button className="btn" style={{ color: 'var(--danger)', border: '1px solid var(--danger)' }} onClick={() => onAction('delete')}>Delete</button>}
     </div>}
-    <div style={{ marginTop: '0.75rem' }}><button className="btn" style={{ background: '#b91c1c', color: 'white' }} onClick={() => onAction('purge')}>Delete permanently</button></div>
+    {isAdmin && <div style={{ marginTop: '0.75rem' }}><button className="btn" style={{ background: '#b91c1c', color: 'white' }} onClick={() => onAction('purge')}>Delete permanently</button></div>}
     {editing && (
       <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget && !saving) setEditing(false); }}>
         <div className="modal-card" style={{ maxWidth: 640, maxHeight: '90vh', overflowY: 'auto' }} role="dialog" aria-modal="true">

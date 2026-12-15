@@ -50,6 +50,14 @@ describe('booking card (what the gate scanner shows)', () => {
     expect(card).toMatchObject({ active: true, unpaid: true, paid: 300, owing: 970 });
   });
 
+  it('a refunded or cancelled booking shows why it is closed, not that money is owed', () => {
+    const refunded = buildBookingCard(familyRow({ status: 'CANCELLED', voucher_issued: true, payments: [] }));
+    expect(refunded).toMatchObject({ closed: 'Refunded (voucher issued)', unpaid: false, owing: 0 });
+    const cancelled = buildBookingCard(familyRow({ status: 'CANCELLED', payments: [] }));
+    expect(cancelled).toMatchObject({ closed: 'Cancelled', unpaid: false, owing: 0 });
+    expect(buildBookingCard(familyRow()).closed).toBeNull();
+  });
+
   it('counts a party by its children and adults, not its free entrance lines twice', () => {
     const card = buildBookingCard(familyRow({
       party_slot: '14:30–16:30', booking_spots: [], tickets: [],
