@@ -6,12 +6,14 @@ export async function GET(request: Request) {
   const reference = new URL(request.url).searchParams.get('reference')?.trim();
   if (!reference) return NextResponse.json({ success: false, error: 'Reference is required' }, { status: 400 });
 
-  // Rate-limit by IP (10/min) and by reference (5/min) to prevent enumeration
+  // Rate-limit by IP and by reference to prevent enumeration (only the status is returned, no personal
+  // details). The PayFast return page checks every 3 seconds (20 a minute) while it waits for the
+  // payment confirmation, so the limits leave room for that; lower ones made it miss the confirmation.
   const ip = getClientAddress(request);
-  if (!(await checkRateLimit(request, 'status-ip', 10, 60, ip))) {
+  if (!(await checkRateLimit(request, 'status-ip', 60, 60, ip))) {
     return NextResponse.json({ success: false, error: 'Too many requests. Please wait a moment and try again.' }, { status: 429 });
   }
-  if (!(await checkRateLimit(request, 'status-ref', 5, 60, reference))) {
+  if (!(await checkRateLimit(request, 'status-ref', 30, 60, reference))) {
     return NextResponse.json({ success: false, error: 'Too many requests. Please wait a moment and try again.' }, { status: 429 });
   }
 
