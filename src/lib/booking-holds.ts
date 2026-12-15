@@ -18,7 +18,7 @@ export const PAYFAST_HOLD_MINUTES = 30;
 /** EFT customers have this long from when the booking was made to pay. No booking is held longer. */
 export function eftHoldHours() {
   const hours = Number(process.env.EFT_HOLD_HOURS);
-  return Number.isInteger(hours) && hours >= 1 && hours <= 168 ? hours : 48;
+  return Number.isInteger(hours) && hours >= 1 && hours <= 168 ? hours : 24;
 }
 
 /**
@@ -123,7 +123,7 @@ export async function archiveBooking(bookingId: string, actorId: string, reason:
 }
 
 /**
- * Delete (soft delete, like the Delete button) online bookings still unpaid 48
+ * Delete (soft delete, like the Delete button) online bookings still unpaid 24
  * hours after they were made. Bookings staff added, bookings with any payment
  * or a proof under review, and flagged bookings are never touched; the rules
  * live in the database function. Called when staff open the bookings list or

@@ -262,7 +262,7 @@ function NewBooking() {
           <button type="button" role="radio" aria-checked={!sendEft} className={`walkin-method${!sendEft ? ' selected' : ''}`} onClick={() => setSendEft(false)}>Don&apos;t send EFT email</button>
           <button type="button" role="radio" aria-checked={sendEft} className={`walkin-method${sendEft ? ' selected' : ''}`} onClick={() => setSendEft(true)}>Send EFT email</button>
         </div>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: 6 }}>{sendEft ? 'The customer is emailed the EFT payment details and bank account.' : 'No email is sent to the customer.'} The booking keeps its places until it is paid or an admin or manager deletes it (only online bookings have 48 hours to pay). {sendEft && !customer.email ? <strong>An email address is required to send the EFT email.</strong> : ''}</p>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: 6 }}>{sendEft ? 'The customer is emailed the EFT payment details and bank account.' : 'No email is sent to the customer.'} The booking keeps its places until it is paid or an admin or manager deletes it (only online bookings have 24 hours to pay). {sendEft && !customer.email ? <strong>An email address is required to send the EFT email.</strong> : ''}</p>
       </>}
 
       {error && <p role="alert" className="callout callout-danger" style={{ marginTop: '0.75rem' }}>{error}</p>}
