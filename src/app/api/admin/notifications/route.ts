@@ -3,12 +3,12 @@ import { AdminAuthError, requireAdmin, writeAudit } from '@/lib/admin-auth';
 import { supabase } from '@/lib/supabase';
 import { sendVoucherEmail } from '@/lib/voucher-email';
 import { generateTicketsAndSendEmail } from '@/lib/ticketing';
-import { EftEmailRefused, sendEftInstructions } from '@/lib/eft-email';
+import { EftEmailRefused, sendEftInstructions, sendProofRejectedEmail } from '@/lib/eft-email';
 import { sendStaffSetupLink, StaffInviteError } from '@/lib/staff-invite';
 
 /** Every email type that can fail, and what "Retry" sends again. */
 const TICKET_TYPES = new Set(['TICKETS_EMAIL_FAILED', 'TICKETS_ISSUED_BY_VOUCHER', 'WALK_IN_TICKETS']);
-const RETRYABLE = new Set(['VOUCHER_ISSUED', 'EFT_INSTRUCTIONS', 'STAFF_INVITE', ...TICKET_TYPES]);
+const RETRYABLE = new Set(['VOUCHER_ISSUED', 'EFT_INSTRUCTIONS', 'PROOF_REJECTED', 'STAFF_INVITE', ...TICKET_TYPES]);
 
 class RetryRefused extends Error {}
 
@@ -75,6 +75,7 @@ export async function POST(request: Request) {
       if (failure.notification_type === 'VOUCHER_ISSUED') details = await resendVoucher(failure.entity_id);
       else if (TICKET_TYPES.has(failure.notification_type)) details = await resendTickets(failure.entity_id);
       else if (failure.notification_type === 'EFT_INSTRUCTIONS') await sendEftInstructions(failure.entity_id);
+      else if (failure.notification_type === 'PROOF_REJECTED') details = { email: (await sendProofRejectedEmail(failure.entity_id)).customerEmail };
       else if (failure.notification_type === 'STAFF_INVITE') details = { email: (await sendStaffSetupLink(failure.entity_id)).email };
       await supabase.from('notification_failures').update({ resolved_at: new Date().toISOString(), attempts: Number(failure.attempts || 0) + 1 }).eq('id', failure.id);
       await writeAudit(user.id, 'RETRY_EMAIL', 'notification_failure', failure.id, { type: failure.notification_type, entity_id: failure.entity_id, ...details });

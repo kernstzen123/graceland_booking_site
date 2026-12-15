@@ -101,11 +101,19 @@ export function paidFromNotes(notes: string | null | undefined): number | null {
 
 /**
  * What a voucher refund gives back, as issue_booking_voucher in the database
- * works it out: the completed payments, or, when none are recorded, the total
- * of a booking paid online (an imported booking with none has nothing to refund).
+ * works it out: the voucher value the booking used, plus the money paid. The
+ * money paid is the completed payments or, when none are recorded, the part of
+ * an online booking's total the voucher did not cover (an imported booking, or
+ * one paid only by payments staff recorded, paid nothing more).
  */
-export function voucherRefundAmount(booking: { total_amount: number | string; payment_method?: string | null; payments?: Array<{ amount: number | string; status: string }> | null }) {
-  const completed = (booking.payments || []).filter(payment => payment.status === 'COMPLETE');
-  if (completed.length) return cents(completed.reduce((sum, payment) => sum + Number(payment.amount), 0));
-  return booking.payment_method === 'IMPORTED' ? 0 : cents(Number(booking.total_amount) || 0);
+export function voucherRefundAmount(booking: { total_amount: number | string; payment_method?: string | null; voucher_amount_used?: number | string | null; payments?: Array<{ amount: number | string; status: string; provider_reference?: string | null }> | null }) {
+  const voucherUsed = cents(Math.max(0, Number(booking.voucher_amount_used) || 0));
+  const lines = booking.payments || [];
+  const completed = lines.filter(payment => payment.status === 'COMPLETE');
+  // Payment lines all recorded by staff are the whole of what was paid, even after one was removed.
+  const handRecorded = lines.length > 0 && lines.every(isImportedPaymentRow);
+  const cash = completed.length
+    ? completed.reduce((sum, payment) => sum + Number(payment.amount), 0)
+    : booking.payment_method === 'IMPORTED' || handRecorded ? 0 : Math.max(0, (Number(booking.total_amount) || 0) - voucherUsed);
+  return cents(cash + voucherUsed);
 }

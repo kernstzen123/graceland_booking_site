@@ -10,7 +10,7 @@ import { bookingPayment } from '@/lib/daily-summary';
 import { compareSpots, spotLabel } from '@/lib/seating';
 
 /** The columns a booking card needs (bookings table, with its customer, items, seating, payments, tickets and meals). */
-export const BOOKING_CARD_SELECT = 'id,reference,status,visit_date,party_slot,total_amount,amount_due,voucher_amount_used,payment_method,notes,expires_at,deleted_at,voucher_issued,qr_token,customers(first_name,last_name,phone),booking_items(quantity,metadata,packages(name),huts(name)),booking_spots(venue_spots(number,type)),payments(amount,status),tickets(ticket_uid,status),meal_vouchers(status)';
+export const BOOKING_CARD_SELECT = 'id,reference,status,visit_date,party_slot,total_amount,amount_due,voucher_amount_used,payment_method,notes,expires_at,deleted_at,voucher_issued,qr_token,customers(first_name,last_name,phone),booking_items(quantity,metadata,packages(name),huts(name)),booking_spots(venue_spots(number,type)),payments(amount,status,provider_reference),tickets(ticket_uid,status),meal_vouchers(status)';
 
 type One<T> = T | T[] | null | undefined;
 type CardItem = { quantity: number; metadata?: { name?: string; itemId?: string; isPerson?: boolean; party?: boolean; attendeeNames?: Array<{ firstName?: string; lastName?: string }> } | null; packages?: One<{ name?: string }>; huts?: One<{ name?: string }> };
@@ -33,7 +33,7 @@ export type BookingCardRow = {
   customers?: One<{ first_name?: string | null; last_name?: string | null; phone?: string | null }>;
   booking_items?: CardItem[] | null;
   booking_spots?: Array<{ venue_spots?: One<{ number: string; type: string }> }> | null;
-  payments?: Array<{ amount: number | string; status: string }> | null;
+  payments?: Array<{ amount: number | string; status: string; provider_reference?: string | null }> | null;
   tickets?: Array<{ ticket_uid: string; status: string }> | null;
   meal_vouchers?: Array<{ status: string }> | null;
 };

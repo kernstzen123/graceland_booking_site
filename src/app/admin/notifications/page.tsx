@@ -12,6 +12,7 @@ const TYPE_LABELS: Record<string, string> = {
   TICKETS_ISSUED_BY_VOUCHER: 'Tickets email (paid by voucher)',
   WALK_IN_TICKETS: 'Walk-in tickets email',
   EFT_INSTRUCTIONS: 'EFT payment instructions',
+  PROOF_REJECTED: 'Proof of payment rejected',
   STAFF_INVITE: 'Staff invitation',
 };
 

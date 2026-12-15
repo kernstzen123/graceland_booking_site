@@ -11,6 +11,7 @@ export default function ReviewProofs() {
   const [status, setStatus] = useState('PENDING');
   const [proofs, setProofs] = useState<Proof[]>([]);
   const [message, setMessage] = useState('Loading proofs…');
+  const [notice, setNotice] = useState<{ text: string; warning: boolean } | null>(null);
   const [actionMessage, setActionMessage] = useState<{ proofId: string; text: string; type: 'success' | 'warning' | 'error'; canForce?: boolean } | null>(null);
   const { confirm, dialog } = useConfirm();
   const load = async () => { const session = (await supabaseBrowser.auth.getSession()).data.session; if (!session) return; const res = await fetch(`/api/admin/proofs?status=${status}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: 'no-store' }); const data = await res.json(); if (!res.ok) throw new Error(data.error); setProofs(data.proofs); setMessage(data.proofs.length ? '' : 'No proofs in this queue.'); };
@@ -20,7 +21,7 @@ export default function ReviewProofs() {
     const booking = Array.isArray(proof.bookings) ? proof.bookings[0] : proof.bookings;
     let reason = '';
     if (action === 'reject') {
-      const result = await confirm({ title: 'Reject proof of payment', message: `Reject the proof of payment for ${booking?.reference || 'this booking'}?`, confirmLabel: 'Reject proof', tone: 'danger', promptLabel: 'Reason for rejection', promptPlaceholder: 'e.g. Amount does not match, unclear reference...', promptRequired: true });
+      const result = await confirm({ title: 'Reject proof of payment', message: `Reject the proof of payment for ${booking?.reference || 'this booking'}?`, confirmLabel: 'Reject proof', tone: 'danger', promptLabel: 'Reason for rejection (emailed to the customer)', promptPlaceholder: 'e.g. Amount does not match, unclear reference...', promptRequired: true });
       if (!result.confirmed) return;
       reason = result.value;
     }
@@ -33,6 +34,7 @@ export default function ReviewProofs() {
       if (!result.confirmed) return;
     }
     setActionMessage(null);
+    setNotice(null);
     const session = (await supabaseBrowser.auth.getSession()).data.session;
     if (!session) return;
     const res = await fetch('/api/admin/proofs', { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ proofId: proof.id, action, reason, force }) });
@@ -53,10 +55,13 @@ export default function ReviewProofs() {
     if (data.emailSent === false && data.message) {
       setActionMessage({ proofId: proof.id, text: data.message, type: 'warning' });
     }
+    // A rejected proof leaves the list, so say here whether the customer was emailed.
+    if (action === 'reject' && data.message) setNotice({ text: `${booking?.reference || 'Proof'}: ${data.message}`, warning: !String(data.message).includes('was emailed') });
     await load();
   };
   return <main className="container" style={{ padding: '2rem 1rem' }}>
     <PageHeader eyebrow="Bookings" title="Proofs of payment" description="Check EFT payment proofs and approve or reject them." actions={<select aria-label="Show proofs" value={status} onChange={e => setStatus(e.target.value)} style={{ padding: '0.7rem', border: '1px solid var(--border-color)', borderRadius: 8 }}><option value="PENDING">Pending</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select>} />
+    {notice && <div className="card" role="status" style={{ marginBottom: '1rem', borderLeft: `4px solid ${notice.warning ? '#d97706' : '#16a34a'}` }}>{notice.text}</div>}
     {message && <div className="card" style={{ marginBottom: '1rem', color: 'var(--text-muted)' }}>{message}</div>}
     <div style={{ display: 'grid', gap: '1rem' }}>{proofs.map(proof => { const booking = Array.isArray(proof.bookings) ? proof.bookings[0] : proof.bookings; const customer = booking && (Array.isArray(booking.customers) ? booking.customers[0] : booking.customers); const displayAmount = Number(booking?.amount_due ?? booking?.total_amount ?? 0); return <article className="card" key={proof.id}>
       <div style={{ marginBottom: '1rem' }}>

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { emailTicketsOnce } from '@/lib/ticketing';
-import { recordNotificationFailure } from '@/lib/mailer';
+import { recordNotificationFailure, resolveNotificationFailures } from '@/lib/mailer';
 import { requireEnv } from '@/lib/env';
 import { flagBookingForReview, setBookingPaymentStatus } from '@/lib/booking-holds';
 
@@ -168,7 +168,11 @@ export async function POST(request: Request) {
     // sends the tickets; the others are acknowledged.
     try {
       const outcome = await emailTicketsOnce(booking.id, email, name);
-      if (outcome === 'SENT') console.log(`PayFast payment confirmed and tickets emailed for ${reference}`);
+      if (outcome === 'SENT') {
+        console.log(`PayFast payment confirmed and tickets emailed for ${reference}`);
+        // An earlier attempt that failed no longer needs a retry.
+        await resolveNotificationFailures('TICKETS_EMAIL_FAILED', booking.id);
+      }
     } catch (emailError) {
       // Record the failure for staff and return 500 so PayFast retries. Existing
       // tickets are reused on retry, and the payment row is protected by the

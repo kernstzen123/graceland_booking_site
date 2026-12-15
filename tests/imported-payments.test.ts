@@ -129,6 +129,14 @@ describe('voucher refund amount (as issue_booking_voucher works it out)', () => 
     expect(voucherRefundAmount({ total_amount: 450, payment_method: 'PAYFAST', payments: [] })).toBe(450);
     expect(voucherRefundAmount({ total_amount: 1000, payment_method: 'IMPORTED', payments: [] })).toBe(0);
   });
+  it('gives back the voucher part too', () => {
+    // R690 voucher + R230 on PayFast: the refund is the full R920.
+    expect(voucherRefundAmount({ total_amount: 920, payment_method: 'PAYFAST', voucher_amount_used: 690, payments: [{ amount: 230, status: 'COMPLETE' }] })).toBe(920);
+    // Paid only with a voucher (a R0 payment line).
+    expect(voucherRefundAmount({ total_amount: 230, payment_method: 'VOUCHER', voucher_amount_used: 230, payments: [{ amount: 0, status: 'COMPLETE' }] })).toBe(230);
+    // No payment line: the voucher plus the rest of the total.
+    expect(voucherRefundAmount({ total_amount: 460, payment_method: 'PAYFAST', voucher_amount_used: 314, payments: [] })).toBe(460);
+  });
 });
 
 describe('what is left to pay after a deposit', () => {
@@ -163,8 +171,22 @@ describe('the balance on the booking details page matches the daily summary', as
     expect(bookingBalance(booking({ status: 'UNPAID', payments: [{ amount: 300, status: 'COMPLETE' }] }))).toMatchObject({ paid: 300, outstanding: 700, state: 'PARTIAL' });
     expect(bookingBalance(booking({ payment_method: 'IMPORTED', payments: [] }))).toMatchObject({ paid: 0, outstanding: 1000, state: 'UNPAID' });
   });
+  it('a booking paid by payments staff recorded owes again when one is removed', () => {
+    const deposit = { amount: 600, status: 'COMPLETE', provider_reference: 'IMPORTED · deposit' };
+    const rest = { amount: 400, status: 'COMPLETE', provider_reference: 'IMPORTED' };
+    expect(bookingBalance(booking({ payment_method: 'CASH', payments: [deposit, rest] }))).toMatchObject({ paid: 1000, outstanding: 0, state: 'PAID' });
+    expect(bookingBalance(booking({ payment_method: 'CASH', payments: [deposit, { ...rest, status: 'VOID' }] }))).toMatchObject({ paid: 600, outstanding: 400, state: 'PARTIAL' });
+    expect(bookingBalance(booking({ payment_method: 'CASH', payments: [{ ...deposit, status: 'VOID' }, { ...rest, status: 'VOID' }] }))).toMatchObject({ paid: 0, outstanding: 1000, state: 'UNPAID' });
+    // Refunds follow the same rule: nothing for a removed payment.
+    expect(voucherRefundAmount(booking({ payment_method: 'CASH', payments: [{ ...rest, status: 'VOID' }] }))).toBe(0);
+  });
+  it('a payment staff added to an online booking does not change what the online payment covered', () => {
+    const online = { amount: 1000, status: 'COMPLETE', provider_reference: 'pf-123' };
+    const extra = { amount: 110, status: 'VOID', provider_reference: 'IMPORTED' };
+    expect(bookingBalance(booking({ total_amount: 1110, payments: [online, extra] }))).toMatchObject({ paid: 1000, outstanding: 110 });
+  });
   it('owes the same as the daily summary sheet', () => {
-    for (const changes of [{}, { payments: [] }, { total_amount: 1110 }, { status: 'UNPAID', payments: [] }, { payment_method: 'IMPORTED', payments: [{ amount: 400, status: 'COMPLETE' }] }]) {
+    for (const changes of [{}, { payments: [] }, { total_amount: 1110 }, { status: 'UNPAID', payments: [] }, { payment_method: 'IMPORTED', payments: [{ amount: 400, status: 'COMPLETE' }] }, { payment_method: 'CASH', payments: [{ amount: 400, status: 'VOID', provider_reference: 'IMPORTED' }] }]) {
       expect(bookingBalance(booking(changes)).outstanding).toBe(bookingPayment(booking(changes)).owing);
     }
   });

@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     let query = supabase
       .from('bookings')
       .select(
-        'id,reference,visit_date,status,payment_method,total_amount,people_count,created_at,voucher_issued,' +
+        'id,reference,visit_date,status,payment_method,total_amount,people_count,created_at,voucher_issued,deleted_at,' +
         'customers(first_name,last_name,email,phone),' +
         'booking_items(quantity,subtotal,metadata,packages(name),huts(name)),' +
         'tickets(id,ticket_uid,status)'
@@ -44,10 +44,12 @@ export async function GET(request: Request) {
 
     // Column definitions
     sheet.columns = [
+      { header: 'Booking Reference', key: 'reference', width: 20 },
       { header: 'Customer Name', key: 'customer_name', width: 28 },
       { header: 'Email', key: 'email', width: 32 },
       { header: 'Phone', key: 'phone', width: 18 },
       { header: 'Visit Date', key: 'visit_date', width: 14 },
+      { header: 'Status', key: 'status', width: 22 },
       { header: 'Total (R)', key: 'total', width: 14 },
       { header: 'People', key: 'people', width: 10 },
       { header: 'Payment', key: 'payment', width: 18 },
@@ -85,10 +87,12 @@ export async function GET(request: Request) {
         .join('\n');
 
       sheet.addRow({
+        reference: booking.reference || '—',
         customer_name: `${customer?.first_name || ''} ${customer?.last_name || ''}`.trim() || '—',
         email: customer?.email || '—',
         phone: customer?.phone || '—',
         visit_date: booking.visit_date,
+        status: `${booking.status || '—'}${booking.deleted_at ? ' (deleted)' : ''}`,
         total: Number(booking.total_amount),
         people: booking.people_count,
         payment: booking.payment_method || 'Pending',
@@ -139,7 +143,7 @@ export async function GET(request: Request) {
     // Auto-filter on all columns
     sheet.autoFilter = {
       from: { row: 1, column: 1 },
-      to: { row: 1, column: 10 },
+      to: { row: 1, column: sheet.columns.length },
     };
 
     // Generate the file name

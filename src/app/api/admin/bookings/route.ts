@@ -130,7 +130,7 @@ export async function POST(request: Request) {
       if (booking.deleted_at || !(paid || holding) || booking.voucher_issued) return NextResponse.json({ success: false, error: 'This booking is cancelled, refunded or its reservation has lapsed, so its payments can no longer be changed.' }, { status: 400 });
       const payments = (booking.payments || []) as Array<{ id: string; amount: number; method: string; status: string; provider_reference: string | null }>;
       // Same balance as the booking details page shows (bookingBalance).
-      const balanceWith = (lines: Array<{ amount: number | string; status: string }>) => bookingBalance({ ...booking, payments: lines });
+      const balanceWith = (lines: Array<{ amount: number | string; status: string; provider_reference?: string | null }>) => bookingBalance({ ...booking, payments: lines });
       const before = balanceWith(payments);
 
       if (action === 'add_payment') {
@@ -147,7 +147,7 @@ export async function POST(request: Request) {
           provider_reference: importedPaymentReference(payment.note), created_at: paymentTimestamp(payment.paidOn),
         }).select('id').single();
         if (insertError) throw insertError;
-        const after = balanceWith([...payments, { amount: payment.amount, status: 'COMPLETE' }]);
+        const after = balanceWith([...payments, { amount: payment.amount, status: 'COMPLETE', provider_reference: importedPaymentReference(payment.note) }]);
         await writeAudit(user.id, `RECORD${auditPrefix}_PAYMENT`, 'booking', booking.id, { reference: booking.reference, payment_id: inserted.id, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, note: payment.note || null, paid_before: before.paid, paid_after: after.paid, outstanding_after: after.outstanding });
         const recorded = `R${payment.amount.toFixed(2)} ${IMPORTED_PAYMENT_METHODS[payment.method].toLowerCase()} payment recorded.`;
         if (paid) return NextResponse.json({ success: true, message: `${recorded} ${after.outstanding > 0 ? `R${after.outstanding.toFixed(2)} still owed.` : 'Paid in full.'}` });
