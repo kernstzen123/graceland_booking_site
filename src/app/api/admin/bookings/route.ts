@@ -12,7 +12,7 @@ import { getPartySlots } from '@/lib/parties';
 import { IMPORTED_NOTE } from '@/lib/staff-bookings';
 import { bookingBalance } from '@/lib/daily-summary';
 
-const DETAIL_FIELDS = 'id,reference,visit_date,party_slot,status,payment_method,total_amount,people_count,created_at,expires_at,notes,refunded_at,voucher_issued,voucher_amount_used,amount_due,deleted_at,delete_reason,attention_reason,attention_at,customers(first_name,last_name,email,phone),booking_items(id,quantity,price_per_unit,subtotal,metadata,packages(name),huts(name)),booking_spots(spot_id,venue_spots(number,type)),payments(id,amount,method,status,provider_reference,created_at),payment_proofs(id,file_url,status,admin_notes,uploaded_at,verified_at),tickets(id,ticket_uid,qr_token,status,visit_date,issued_at)';
+const DETAIL_FIELDS = 'id,reference,visit_date,party_slot,status,payment_method,payment_choice,total_amount,people_count,created_at,expires_at,notes,refunded_at,voucher_issued,voucher_amount_used,amount_due,deleted_at,delete_reason,attention_reason,attention_at,customers(first_name,last_name,email,phone),booking_items(id,quantity,price_per_unit,subtotal,metadata,packages(name),huts(name)),booking_spots(spot_id,venue_spots(number,type)),payments(id,amount,method,status,provider_reference,created_at),payment_proofs(id,file_url,status,admin_notes,uploaded_at,verified_at),tickets(id,ticket_uid,qr_token,status,visit_date,issued_at)';
 const STATUS_FILTERS = ['PAID', 'PENDING', 'CANCELLED', 'FAILED', 'ATTENTION', 'DELETED'];
 const ACTIONS = ['resend_tickets', 'delete', 'purge', 'update', 'mark_paid', 'cancel_ticket', 'resolve_attention', 'add_payment', 'void_payment'];
 const isImportedBooking = (booking: { reference?: string | null; payment_method?: string | null }) => String(booking.reference || '').toUpperCase().startsWith('IM-') || booking.payment_method === 'IMPORTED';
@@ -59,12 +59,12 @@ export async function GET(request: Request) {
       throw error;
     }
     const rows = (data || []) as Array<{ id: string; reference: string; visit_date: string; status: string; payment_method: string | null; total_amount: number; people_count: number; voucher_issued: boolean; created_at: string; first_name: string | null; last_name: string | null; email: string | null; attention_reason?: string | null; deleted_at?: string | null; total_count: number }>;
-    // The list shows whether each unpaid booking still holds its places, hut or table.
-    const holds = new Map<string, string | null>();
+    // The list shows whether each unpaid booking still holds its places, hut or table, and how the customer chose to pay.
+    const holds = new Map<string, { expires_at: string | null; payment_choice: string | null }>();
     if (rows.length) {
-      const { data: holdRows, error: holdError } = await supabase.from('bookings').select('id,expires_at').in('id', rows.map(row => row.id));
+      const { data: holdRows, error: holdError } = await supabase.from('bookings').select('id,expires_at,payment_choice').in('id', rows.map(row => row.id));
       if (holdError) throw holdError;
-      (holdRows || []).forEach(row => holds.set(row.id, row.expires_at));
+      (holdRows || []).forEach(row => holds.set(row.id, { expires_at: row.expires_at, payment_choice: row.payment_choice }));
     }
     return NextResponse.json({
       success: true,
@@ -74,7 +74,8 @@ export async function GET(request: Request) {
       bookings: rows.map(row => ({
         id: row.id, reference: row.reference, visit_date: row.visit_date, status: row.status, payment_method: row.payment_method,
         total_amount: row.total_amount, people_count: row.people_count, voucher_issued: row.voucher_issued, created_at: row.created_at,
-        attention_reason: row.attention_reason || null, deleted_at: row.deleted_at || null, expires_at: holds.get(row.id) ?? null,
+        attention_reason: row.attention_reason || null, deleted_at: row.deleted_at || null, expires_at: holds.get(row.id)?.expires_at ?? null,
+        payment_choice: holds.get(row.id)?.payment_choice ?? null,
         customers: { first_name: row.first_name, last_name: row.last_name, email: row.email },
       })),
     });

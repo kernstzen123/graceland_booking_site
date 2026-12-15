@@ -16,15 +16,30 @@ const LABELS: Record<string, string> = {
   ...GATE_PAYMENT_LABELS,
 };
 
-/**
- * Unpaid bookings say so rather than showing a payment method: a staff booking saved as
- * "Not paid yet" is stored as MANUAL_EFT (that marks it as a staff booking), but nothing was paid.
- */
-export function paymentLabel(booking: { status: string; payment_method?: string | null; voucher_issued?: boolean | null }) {
+type LabelBooking = { status: string; payment_method?: string | null; payment_choice?: string | null; voucher_issued?: boolean | null };
+
+/** How an unpaid booking was meant to be paid: who made it, or what the customer chose online. */
+export function unpaidHow(booking: LabelBooking) {
+  // A staff booking saved as "Not paid yet" is stored as MANUAL_EFT (that marks it as a staff booking), but nothing was paid.
+  if (booking.payment_method === 'MANUAL_EFT') return 'staff booking';
+  if (booking.payment_choice === 'EFT') return 'chose manual EFT';
+  if (booking.status === 'PAYMENT_FAILED') return 'PayFast card payment failed';
+  if (booking.payment_choice === 'PAYFAST') return 'chose PayFast, payment not completed';
+  return null;
+}
+
+/** Unpaid bookings say so, and how they were meant to be paid, rather than showing a payment method. */
+export function paymentLabel(booking: LabelBooking) {
   if (booking.status === 'PAYMENT_PENDING') return 'Not paid yet: proof of payment waiting for review';
-  if (['UNPAID', 'PAYMENT_FAILED'].includes(booking.status)) return 'Not paid yet';
+  if (['UNPAID', 'PAYMENT_FAILED'].includes(booking.status)) {
+    const how = unpaidHow(booking);
+    return how ? `Not paid yet (${how})` : 'Not paid yet';
+  }
   // A cancelled booking that was never paid (refunded bookings always have a voucher issued).
-  if (booking.status === 'CANCELLED' && !booking.voucher_issued && (!booking.payment_method || booking.payment_method === 'MANUAL_EFT')) return 'Not paid';
+  if (booking.status === 'CANCELLED' && !booking.voucher_issued && (!booking.payment_method || booking.payment_method === 'MANUAL_EFT')) {
+    const how = unpaidHow(booking);
+    return how ? `Not paid (${how})` : 'Not paid';
+  }
   const method = booking.payment_method || '';
   return LABELS[method] || method || 'Not recorded';
 }
