@@ -13,7 +13,7 @@ import { supabase } from '@/lib/supabase';
  */
 
 /** How long a PayFast checkout keeps the booking, counted from when the customer is sent to PayFast. */
-export const PAYFAST_HOLD_MINUTES = 15;
+export const PAYFAST_HOLD_MINUTES = 30;
 
 /** EFT customers have this long from when the booking was made to pay. No booking is held longer. */
 export function eftHoldHours() {

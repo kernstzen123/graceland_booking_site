@@ -59,6 +59,13 @@ export async function GET(request: Request) {
       throw error;
     }
     const rows = (data || []) as Array<{ id: string; reference: string; visit_date: string; status: string; payment_method: string | null; total_amount: number; people_count: number; voucher_issued: boolean; created_at: string; first_name: string | null; last_name: string | null; email: string | null; attention_reason?: string | null; deleted_at?: string | null; total_count: number }>;
+    // The list shows whether each unpaid booking still holds its places, hut or table.
+    const holds = new Map<string, string | null>();
+    if (rows.length) {
+      const { data: holdRows, error: holdError } = await supabase.from('bookings').select('id,expires_at').in('id', rows.map(row => row.id));
+      if (holdError) throw holdError;
+      (holdRows || []).forEach(row => holds.set(row.id, row.expires_at));
+    }
     return NextResponse.json({
       success: true,
       page,
@@ -67,7 +74,7 @@ export async function GET(request: Request) {
       bookings: rows.map(row => ({
         id: row.id, reference: row.reference, visit_date: row.visit_date, status: row.status, payment_method: row.payment_method,
         total_amount: row.total_amount, people_count: row.people_count, voucher_issued: row.voucher_issued, created_at: row.created_at,
-        attention_reason: row.attention_reason || null, deleted_at: row.deleted_at || null,
+        attention_reason: row.attention_reason || null, deleted_at: row.deleted_at || null, expires_at: holds.get(row.id) ?? null,
         customers: { first_name: row.first_name, last_name: row.last_name, email: row.email },
       })),
     });

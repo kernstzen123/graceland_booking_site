@@ -20,13 +20,21 @@ const STILL_CONFIRMING_AFTER_MS = 3 * 60 * 1000;
 /** After this the return page stops checking by itself ("Check again" still works). */
 const STOP_CHECKING_AFTER_MS = 30 * 60 * 1000;
 
-/** Whether PayFast's confirmation has reached us and the booking is paid. */
-async function paymentConfirmed(reference: string, signal?: AbortSignal): Promise<boolean> {
+/**
+ * Whether PayFast's confirmation has reached us: 'PAID' once the booking is
+ * paid, 'NEEDS_REVIEW' when the payment arrived but staff must confirm the
+ * booking (e.g. it was paid after its hold ran out and the date filled up),
+ * otherwise null (still waiting).
+ */
+async function paymentOutcome(reference: string, signal?: AbortSignal): Promise<'PAID' | 'NEEDS_REVIEW' | null> {
   const response = await fetch(`/api/bookings/status?reference=${encodeURIComponent(reference)}`, { cache: 'no-store', signal });
-  if (!response.ok) return false;
+  if (!response.ok) return null;
   const data = await response.json();
-  return data.paymentState === 'PAID';
+  return data.paymentState === 'PAID' || data.paymentState === 'NEEDS_REVIEW' ? data.paymentState : null;
 }
+
+/** The page for each payment outcome: success, or payment received but under review. */
+const OUTCOME_STEP = { PAID: 8, NEEDS_REVIEW: 12 } as const;
 
 export default function Home() {
   useEffect(() => {
@@ -72,9 +80,10 @@ export default function Home() {
     setCheckingAgain(true);
     setCheckAgainNote('');
     try {
-      if (await paymentConfirmed(reference)) {
+      const outcome = await paymentOutcome(reference);
+      if (outcome) {
         paymentPollingActive.current = false;
-        setStep(8);
+        setStep(OUTCOME_STEP[outcome]);
       } else {
         setCheckAgainNote('Not confirmed yet. Please try again in a few minutes. Do not pay again.');
       }
@@ -147,10 +156,11 @@ export default function Home() {
         if (cancelled || !paymentPollingActive.current) return;
         const waited = Date.now() - startedAt;
         try {
-          if (await paymentConfirmed(returnedReference, controller.signal)) {
+          const outcome = await paymentOutcome(returnedReference, controller.signal);
+          if (outcome) {
             if (!cancelled) {
               paymentPollingActive.current = false;
-              setStep(8);
+              setStep(OUTCOME_STEP[outcome]);
             }
             return;
           }
@@ -175,7 +185,12 @@ export default function Home() {
         if (nextCheck !== undefined) window.clearTimeout(nextCheck);
       };
     } else if (statusParam === 'cancel') {
-      if (returnedReference) setReference(returnedReference);
+      if (returnedReference) {
+        setReference(returnedReference);
+        // Free the places, hut or table for other customers straight away;
+        // "Retry PayFast payment" wins them back if they are still free.
+        fetch('/api/payfast/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reference: returnedReference }) }).catch(() => { /* the hold then simply runs out */ });
+      }
       setPaymentFailure({ expired: false, message: 'The PayFast payment was cancelled before it was completed.' });
       setStep(10);
       // Restore booking context from sessionStorage (persisted before redirect)
@@ -205,21 +220,51 @@ export default function Home() {
   const requiredHuts = Number(selections['hut-covered'] || 0) + (party.enabled ? 1 : 0);
   const requiresSeating = requiredTables > 0 || requiredHuts > 0;
 
+  /** The /api/bookings request: `preview` only checks the booking; without it the booking is created. */
+  const bookingRequest = (preview: boolean) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selectedDate, selections, party, customerDetails, totalAmount, spotIds: selectedSpotIds, voucherCode: appliedVoucher?.code || null, idempotencyKey: idempotencyKey.current, termsAccepted, privacyAccepted, attendeeNames: party.enabled ? [] : attendeeNames, specials: selectedSpecials, ...(preview ? { preview: true } : {}) }) });
+
+  /** The amount shown on the payment step. */
+  const amountToPay = serverAmountDue ?? appliedVoucher?.amountDue ?? totalAmount;
+
+  /**
+   * Summary → payment step. The server checks the booking (prices, date,
+   * seating rules, names) but saves nothing: many people go this far only to
+   * see the final price, and a saved booking would hold places, huts and
+   * tables other customers could book. The booking is created when the
+   * customer chooses how to pay (ensureBooking).
+   */
   const handleConfirmBooking = async () => {
     if (bookingSubmitting) return;
     setBookingSubmitting(true);
+    try {
+      const res = await fetch('/api/bookings', bookingRequest(true));
+      const data = await res.json().catch(() => ({}));
+      if (data.success) setStep(6);
+      else alert('Error: ' + (data.error || 'We could not check your booking. Please try again.'));
+    } catch {
+      alert('We could not check your booking. Please check your connection and try again.');
+    } finally {
+      setBookingSubmitting(false);
+    }
+  };
+
+  /**
+   * Creates the booking (which reserves its places, huts and tables) the first
+   * time the customer chooses how to pay. Later calls, e.g. a PayFast retry,
+   * reuse it. Returns null (after telling the customer) if it could not be made.
+   */
+  const ensureBooking = async (): Promise<{ reference: string; amountDue: number; paymentRequired: boolean } | null> => {
+    if (reference) return { reference, amountDue: Number(amountToPay), paymentRequired: Number(amountToPay) > 0 };
     idempotencyKey.current = idempotencyKey.current || window.sessionStorage.getItem('graceland-booking-idempotency') || crypto.randomUUID();
     window.sessionStorage.setItem('graceland-booking-idempotency', idempotencyKey.current);
-    // Call the API to reserve capacity
     try {
-      const buildRequest = () => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selectedDate, selections, party, customerDetails, totalAmount, spotIds: selectedSpotIds, voucherCode: appliedVoucher?.code || null, idempotencyKey: idempotencyKey.current, termsAccepted, privacyAccepted, attendeeNames: party.enabled ? [] : attendeeNames, specials: selectedSpecials }) });
-      let res = await fetch('/api/bookings', buildRequest());
+      let res = await fetch('/api/bookings', bookingRequest(false));
       // A transient connection failure can happen after the server has
       // reserved the booking. Retry once with the same idempotency key so the
       // server returns the existing booking instead of creating another one.
       if (res.status >= 500) {
         await new Promise(resolve => window.setTimeout(resolve, 500));
-        res = await fetch('/api/bookings', buildRequest());
+        res = await fetch('/api/bookings', bookingRequest(false));
       }
       let data = await res.json();
       // The key belongs to an earlier, different booking (e.g. the page was
@@ -227,31 +272,59 @@ export default function Home() {
       if (res.status === 409 && data.code === 'STALE_BOOKING_KEY') {
         idempotencyKey.current = crypto.randomUUID();
         window.sessionStorage.setItem('graceland-booking-idempotency', idempotencyKey.current);
-        res = await fetch('/api/bookings', buildRequest());
+        res = await fetch('/api/bookings', bookingRequest(false));
         data = await res.json();
       }
-      if (data.success) {
-        setReference(data.reference);
-        // The server's figures are what count (voucher applied, amount still due).
-        setServerAmountDue(Number(data.amountDue));
-        if (data.voucherAmountUsed) setVoucherRemainingBalance(Number(data.voucherRemainingBalance ?? appliedVoucher?.remainingBalance ?? 0));
-        // The booking exists now: a later booking in this tab must get a new key.
-        idempotencyKey.current = '';
-        window.sessionStorage.removeItem('graceland-booking-idempotency');
-        setStep(6);
-      } else {
-        alert("Error: " + data.error);
+      if (!data.success) {
+        alert('Error: ' + data.error);
+        return null;
       }
+      setReference(data.reference);
+      // The server's figures are what count (voucher applied, amount still due).
+      setServerAmountDue(Number(data.amountDue));
+      if (data.voucherAmountUsed) setVoucherRemainingBalance(Number(data.voucherRemainingBalance ?? appliedVoucher?.remainingBalance ?? 0));
+      // The booking exists now: a later booking in this tab must get a new key.
+      idempotencyKey.current = '';
+      window.sessionStorage.removeItem('graceland-booking-idempotency');
+      return { reference: data.reference, amountDue: Number(data.amountDue), paymentRequired: data.paymentRequired !== false };
     } catch {
-      alert("Failed to reserve booking");
+      alert('Failed to reserve booking');
+      return null;
+    }
+  };
+
+  /** The amount the booking was created with differs from the one shown (e.g. a voucher's balance changed meanwhile). */
+  const amountChanged = (amountDue: number) => Math.round(amountDue * 100) !== Math.round(Number(amountToPay) * 100);
+
+  const handleVoucherComplete = async () => {
+    if (paying) return;
+    setPaying(true);
+    try {
+      const booking = await ensureBooking();
+      if (!booking) return;
+      if (booking.paymentRequired) {
+        alert(`Your voucher no longer covers the whole booking. R ${booking.amountDue.toFixed(2)} is still due: please choose how to pay it.`);
+        return;
+      }
+      setStep(8);
     } finally {
-      setBookingSubmitting(false);
+      setPaying(false);
     }
   };
 
   const handlePayFast = async () => {
     if (paying) return;
     setPaying(true);
+    const booking = await ensureBooking();
+    if (!booking) {
+      setPaying(false);
+      return;
+    }
+    if (amountChanged(booking.amountDue)) {
+      alert(`The amount to pay for your booking is R ${booking.amountDue.toFixed(2)}. Please check it, then choose how to pay.`);
+      setPaying(false);
+      return;
+    }
     // Persist booking context to sessionStorage before redirecting to PayFast.
     // On return, page.tsx restores from here instead of fetching PII from the
     // status API (which no longer exposes customer details).
@@ -259,7 +332,7 @@ export default function Home() {
       window.sessionStorage.setItem('graceland-booking-context', JSON.stringify({
         customerDetails,
         selectedDate,
-        amountDue: serverAmountDue ?? appliedVoucher?.amountDue ?? totalAmount,
+        amountDue: booking.amountDue,
       }));
     } catch { /* sessionStorage may be unavailable */ }
     try {
@@ -267,7 +340,7 @@ export default function Home() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          reference,
+          reference: booking.reference,
           name_first: customerDetails.firstName,
           name_last: customerDetails.lastName,
           email_address: customerDetails.email
@@ -303,28 +376,36 @@ export default function Home() {
   };
 
   const handleManualEFT = async () => {
-    // Trigger the automated email with EFT instructions.
-    // Only send the reference — the server looks up the customer email from the DB.
+    if (paying) return;
+    setPaying(true);
     try {
-      const response = await fetch('/api/send-eft-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference })
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        // 409: the booking can no longer be held (e.g. the reservation expired and
-        // the date filled up). Do not show bank details for a booking that does not exist.
-        if (response.status === 409) {
-          alert(data.error || 'This booking can no longer be paid. Please start a new booking.');
-          return;
+      const booking = await ensureBooking();
+      if (!booking) return;
+      // Trigger the automated email with EFT instructions.
+      // Only send the reference — the server looks up the customer email from the DB.
+      try {
+        const response = await fetch('/api/send-eft-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reference: booking.reference })
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          // 409: the booking can no longer be held (e.g. the reservation expired and
+          // the date filled up). Do not show bank details for a booking that does not exist.
+          if (response.status === 409) {
+            alert(data.error || 'This booking can no longer be paid. Please start a new booking.');
+            return;
+          }
+          alert(`We could not send the EFT instructions email: ${data.error || 'Please try again.'}`);
         }
-        alert(`We could not send the EFT instructions email: ${data.error || 'Please try again.'}`);
+      } catch {
+        console.error("Failed to send EFT email");
       }
-    } catch {
-      console.error("Failed to send EFT email");
+      setStep(7);
+    } finally {
+      setPaying(false);
     }
-    setStep(7);
   };
 
   return (
@@ -420,10 +501,11 @@ export default function Home() {
       {step === 6 && (
         <PaymentSelection 
           reference={reference}
-          total={serverAmountDue ?? appliedVoucher?.amountDue ?? totalAmount}
+          total={amountToPay}
           onPayFast={handlePayFast}
           onManualEFT={handleManualEFT}
-          onVoucherComplete={() => setStep(8)}
+          onVoucherComplete={handleVoucherComplete}
+          onBack={reference ? undefined : () => setStep(5)}
           disabled={paying}
         />
       )}
@@ -505,6 +587,19 @@ export default function Home() {
             <button className="btn btn-primary" disabled={checkingAgain} onClick={checkAgain}>{checkingAgain ? 'Checking…' : 'Check again'}</button>
           </div>
           {checkAgainNote && <p style={{ marginTop: '1rem', color: 'var(--text-muted)' }}>{checkAgainNote}</p>}
+          <SupportContact compact />
+        </div>
+      )}
+
+      {step === 12 && (
+        <div className="card" style={{ maxWidth: '600px', margin: '0 auto', textAlign: 'center', padding: '3rem 2rem' }}>
+          <h2 style={{ fontSize: '2rem', marginBottom: '1.5rem', color: 'var(--primary)' }}>We received your payment</h2>
+          <p style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>
+            Thank you. PayFast has confirmed your payment, but your booking needs a quick check by our team before it is confirmed (for example, the date or your hut or table may have filled up while you were paying). <strong>Please do not pay again.</strong>
+          </p>
+          <p style={{ marginBottom: '1.5rem' }}>
+            We will contact you as soon as possible to confirm your booking or arrange a refund. Your booking reference is <strong>{reference}</strong>.
+          </p>
           <SupportContact compact />
         </div>
       )}

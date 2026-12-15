@@ -108,7 +108,7 @@ export function BookingSummary({ selectedDate, selections, specials, party, pric
 
       <div style={{ display: 'flex', gap: '1rem' }}>
         <button className="btn" style={{ border: '1px solid var(--border-color)', flex: 1 }} onClick={onBack}>Back</button>
-        <button className="btn btn-primary" style={{ flex: 2, backgroundColor: 'var(--success)' }} onClick={onConfirm} disabled={submitting || !termsAccepted || !privacyAccepted}>{submitting ? 'Creating booking…' : 'Proceed to Payment'}</button>
+        <button className="btn btn-primary" style={{ flex: 2, backgroundColor: 'var(--success)' }} onClick={onConfirm} disabled={submitting || !termsAccepted || !privacyAccepted}>{submitting ? 'Checking…' : 'Proceed to Payment'}</button>
       </div>
     </div>
   );

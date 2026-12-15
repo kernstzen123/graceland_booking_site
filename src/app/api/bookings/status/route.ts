@@ -19,7 +19,7 @@ export async function GET(request: Request) {
 
   const { data: booking, error } = await supabase
     .from('bookings')
-    .select('status, notes, expires_at, total_amount, amount_due, visit_date, tickets_emailed_at, payment_failed_at')
+    .select('status, notes, expires_at, total_amount, amount_due, visit_date, tickets_emailed_at, payment_failed_at, attention_reason, payments(status)')
     .eq('reference', reference)
     .maybeSingle();
 
@@ -32,13 +32,18 @@ export async function GET(request: Request) {
   // booking is never reported as failed. (The notes markers are from bookings
   // made before these columns existed.)
   const failed = !paid && (booking.status === 'PAYMENT_FAILED' || Boolean(booking.payment_failed_at) || Boolean(booking.notes?.includes('PAYFAST_FAILED')));
+  // The payment reached us but the booking could not be confirmed automatically
+  // (e.g. it was paid after its hold ran out and the date or hut filled up, or
+  // the amount did not match). Staff have been alerted; the customer is told
+  // their payment was received and that the team will contact them.
+  const needsReview = !paid && Boolean(booking.attention_reason) && (booking.payments || []).some(payment => payment.status === 'COMPLETE');
   const ticketsEmailed = Boolean(booking.tickets_emailed_at) || Boolean(booking.notes?.includes('TICKETS_EMAIL_SENT'));
 
   // Return only what the customer needs to see their own status — NO PII.
   return NextResponse.json({
     success: true,
     status: booking.status,
-    paymentState: paid ? 'PAID' : failed ? 'FAILED' : expired ? 'EXPIRED' : 'PENDING',
+    paymentState: paid ? 'PAID' : needsReview ? 'NEEDS_REVIEW' : failed ? 'FAILED' : expired ? 'EXPIRED' : 'PENDING',
     ready: paid && ticketsEmailed,
     amountDue: Number(booking.amount_due ?? booking.total_amount ?? 0),
     visitDate: booking.visit_date ?? null,
