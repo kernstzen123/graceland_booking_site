@@ -41,7 +41,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ success: true, booking: data });
     }
 
-    // Online bookings left unpaid for 48 hours are deleted before the list is shown.
+    // Online bookings left unpaid for 24 hours are deleted before the list is shown.
     await expireOnlineUnpaidBookings();
     const query = params.get('q')?.trim().slice(0, 100) || null;
     const status = params.get('status')?.toUpperCase() || '';

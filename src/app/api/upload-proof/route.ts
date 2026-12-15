@@ -52,9 +52,10 @@ function sniffContentType(bytes: Buffer) {
 /**
  * The reason the clean-up job (expire_online_unpaid_bookings, see
  * supabase/migrations/20261016_expire_online_unpaid_bookings.sql) gives when it
- * deletes an online booking that was not paid in time. Must match it exactly.
+ * deletes an online booking that was not paid in time. Must match it exactly
+ * (48 hours before 20261019, 24 hours since).
  */
-const AUTO_DELETE_REASON = 'Online booking not paid within 48 hours (deleted automatically)';
+const AUTO_DELETE_REASONS = new Set(['Online booking not paid within 24 hours (deleted automatically)', 'Online booking not paid within 48 hours (deleted automatically)']);
 const AUTO_DELETED_ALERT = 'A proof of payment was uploaded after this booking had been deleted automatically for not being paid in time, so its places, hut or table were released. Check whether the money arrived. If it did, contact the customer to arrange a new booking or a refund. Then reject the proof on the Proofs page (it cannot be approved on a deleted booking) and resolve this alert.';
 const AUTO_DELETED_MESSAGE = "We've received your proof of payment. Your booking had expired because we did not receive proof of payment in time, so its places were released. Our team will check your payment and contact you to arrange another date or a refund.";
 
@@ -62,7 +63,7 @@ type ProofBooking = { id: string; reference: string; status: string; visit_date:
 
 /** Deleted by the clean-up job for not being paid in time (not by staff). */
 const wasAutoDeleted = (booking: ProofBooking) =>
-  Boolean(booking.deleted_at) && !booking.deleted_by && booking.delete_reason === AUTO_DELETE_REASON;
+  Boolean(booking.deleted_at) && !booking.deleted_by && AUTO_DELETE_REASONS.has(booking.delete_reason || '');
 
 /** The booking a customer is uploading for, if it can still take a proof. */
 async function findBooking(reference: string): Promise<ProofBooking> {

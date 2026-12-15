@@ -8,6 +8,21 @@ import { customerHoldMessage, eftHoldHours, formatJohannesburgDateTime, holdBook
 import { bookingScanUrl, ensureBookingQrToken } from '@/lib/booking-qr';
 import { sendEmail } from '@/lib/mailer';
 
+/**
+ * A large warning for the top of an email: the date and time the customer must
+ * pay by, and that the booking is deleted if they have not.
+ */
+function payByWarning(holdUntil: string, action: string) {
+  return `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fef2f2;border:3px solid #dc2626;border-radius:12px;margin:0 0 22px;">
+        <tr><td style="padding:20px 22px;text-align:center;">
+          <p style="margin:0 0 6px;font-size:13px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#b91c1c;">&#9888; ${escapeHtml(action)} by</p>
+          <p style="margin:0 0 12px;font-size:24px;line-height:1.3;font-weight:800;color:#7f1d1d;">${escapeHtml(formatJohannesburgDateTime(holdUntil))}</p>
+          <p style="margin:0;font-size:15px;line-height:1.5;color:#7f1d1d;">If we have not received your proof of payment by then, <strong>your booking will be cancelled and deleted</strong>, and your places, hut or table released to other customers.</p>
+        </td></tr>
+      </table>`;
+}
+
 /** A customer-safe reason the instructions were not sent (the booking is not payable). */
 export class EftEmailRefused extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -40,8 +55,11 @@ export async function sendEftInstructions(bookingId: string) {
   const holdNotice = booking.status !== 'PAYMENT_PENDING' && isOpenEndedHold(hold.holdUntil)
     ? 'Your booking is reserved for you. Please make the payment and upload your proof of payment before your visit.'
     : booking.status !== 'PAYMENT_PENDING' && hold.holdUntil
-    ? `Your booking is held until <strong>${escapeHtml(formatJohannesburgDateTime(hold.holdUntil))}</strong> while we wait for proof of payment. If we have not received it by then, the booking will be released.`
+    ? `Your booking is held until <strong>${escapeHtml(formatJohannesburgDateTime(hold.holdUntil))}</strong> while we wait for proof of payment. If we have not received it by then, the booking will be cancelled and deleted.`
     : 'We have already received a proof of payment for this booking.';
+
+  // A booking with a payment deadline gets a large warning at the very top of the email.
+  const deadline = booking.status !== 'PAYMENT_PENDING' && hold.holdUntil && !isOpenEndedHold(hold.holdUntil) ? hold.holdUntil : null;
 
   const ref = booking.reference;
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -71,8 +89,11 @@ export async function sendEftInstructions(bookingId: string) {
   const html = renderEmailLayout({
     supportEmail,
     supportPhone,
-    preheader: `Complete your EFT payment of R ${payableAmount.toFixed(2)} for booking ${ref}`,
+    preheader: deadline
+      ? `Pay R ${payableAmount.toFixed(2)} by ${formatJohannesburgDateTime(deadline)} or booking ${ref} will be cancelled`
+      : `Complete your EFT payment of R ${payableAmount.toFixed(2)} for booking ${ref}`,
     bodyHtml: `
+      ${deadline ? payByWarning(deadline, 'Pay and upload your proof of payment') : ''}
       ${statusBadge('PAYMENT PENDING', 'amber')}
       <h1 style="margin:0 0 4px;font-size:20px;color:#0f172a;">Complete your EFT payment</h1>
       <p style="margin:0 0 18px;color:#64748b;font-size:13px;">Booking reference ${escapeHtml(ref)}</p>
@@ -132,9 +153,10 @@ export async function sendProofRejectedEmail(proofId: string) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
   if (process.env.NODE_ENV === 'production' && !appUrl.startsWith('https://')) throw new Error('NEXT_PUBLIC_APP_URL must use HTTPS in production');
   const uploadUrl = `${appUrl}/upload-proof?ref=${encodeURIComponent(ref)}`;
-  const deadline = isOpenEndedHold(booking.expires_at)
+  const openEnded = isOpenEndedHold(booking.expires_at);
+  const deadline = openEnded
     ? 'Please upload a new proof of payment before your visit.'
-    : `Please upload a new proof of payment by <strong>${escapeHtml(formatJohannesburgDateTime(booking.expires_at as string))}</strong>. If we have not received it by then, the booking will be released.`;
+    : `Please upload a new proof of payment by <strong>${escapeHtml(formatJohannesburgDateTime(booking.expires_at as string))}</strong>. If we have not received it by then, the booking will be cancelled and deleted.`;
   const reason = String(proof.admin_notes || '').trim();
   const { supportEmail, supportPhone } = await getBusinessSettings();
   const bankRow = (label: string, value: string) => `<tr><td style="color:#64748b;">${label}</td><td style="text-align:right;font-weight:600;">${escapeHtml(value)}</td></tr>`;
@@ -143,6 +165,7 @@ export async function sendProofRejectedEmail(proofId: string) {
     supportPhone,
     preheader: `We could not confirm the payment for booking ${ref}`,
     bodyHtml: `
+      ${openEnded ? '' : payByWarning(booking.expires_at as string, 'Upload a new proof of payment')}
       ${statusBadge('ACTION NEEDED', 'amber')}
       <h1 style="margin:0 0 4px;font-size:20px;color:#0f172a;">We could not confirm your payment</h1>
       <p style="margin:0 0 18px;color:#64748b;font-size:13px;">Booking reference ${escapeHtml(ref)}</p>
