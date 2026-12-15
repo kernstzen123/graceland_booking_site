@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { checkRateLimit, getClientAddress } from '@/lib/request-security';
 import { EftEmailRefused, sendEftInstructions } from '@/lib/eft-email';
 import { recordNotificationFailure } from '@/lib/mailer';
+import { recordPaymentChoice } from '@/lib/booking-holds';
 
 const GENERIC_ERROR = 'We could not send the payment instructions. Please check your booking reference and try again.';
 
@@ -33,11 +34,14 @@ export async function POST(request: Request) {
       await sendEftInstructions(booking.id);
     } catch (sendError) {
       if (sendError instanceof EftEmailRefused) throw sendError;
+      // The customer still chose EFT; only the email failed.
+      await recordPaymentChoice(booking.id, 'EFT');
       // The booking is held; staff can resend from Settings → Email retries.
       const customer = Array.isArray(booking.customers) ? booking.customers[0] : booking.customers;
       await recordNotificationFailure('booking', 'EFT_INSTRUCTIONS', customer?.email || '', booking.id, sendError);
       throw sendError;
     }
+    await recordPaymentChoice(booking.id, 'EFT');
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
     if (error instanceof EftEmailRefused) return NextResponse.json({ success: false, error: error.message }, { status: error.status });

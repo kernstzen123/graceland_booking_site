@@ -4,7 +4,7 @@ import { customerError, customerErrorStatus } from '@/lib/public-errors';
 import { supabase } from '@/lib/supabase';
 import { requireEnv } from '@/lib/env';
 import { checkRateLimit } from '@/lib/request-security';
-import { customerHoldMessage, holdBookingForPayment, PAYFAST_HOLD_MINUTES } from '@/lib/booking-holds';
+import { customerHoldMessage, holdBookingForPayment, PAYFAST_HOLD_MINUTES, recordPaymentChoice } from '@/lib/booking-holds';
 
 export async function POST(request: Request) {
   try {
@@ -36,6 +36,7 @@ export async function POST(request: Request) {
     if (!hold.ok) {
       return NextResponse.json({ success: false, error: customerHoldMessage(hold.reason, 'This booking is no longer awaiting payment') }, { status: 409 });
     }
+    await recordPaymentChoice(booking.id, 'PAYFAST');
 
     const fields: Record<string, string> = {
       merchant_id: merchant_id.trim(),

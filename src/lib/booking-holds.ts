@@ -86,6 +86,20 @@ export async function holdBookingForPayment(bookingId: string, holdMinutes: numb
 }
 
 /**
+ * Remember how the customer chose to pay (shown to staff on an unpaid booking).
+ * Never stops the payment itself: a failure is only logged.
+ */
+export async function recordPaymentChoice(bookingId: string, choice: 'PAYFAST' | 'EFT') {
+  try {
+    const { error } = await supabase.from('bookings').update({ payment_choice: choice })
+      .eq('id', bookingId).in('status', ['UNPAID', 'PAYMENT_FAILED', 'PAYMENT_PENDING']);
+    if (error) console.error('Could not record the payment choice', bookingId, choice, error);
+  } catch (error) {
+    console.error('Could not record the payment choice', bookingId, choice, error);
+  }
+}
+
+/**
  * Move a booking to PAYMENT_PENDING or PAID, reclaiming its hold first if it lapsed.
  * `payment` records a COMPLETE payment in the same transaction.
  * `force` (admins only) accepts going over capacity or sharing a seat.
