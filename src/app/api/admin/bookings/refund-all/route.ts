@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     const { date, preview, bookingIds } = await request.json();
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ success: false, error: 'A valid booking date is required' }, { status: 400 });
     const { data: found, error } = await supabase.from('bookings')
-      .select('id,reference,total_amount,people_count,payment_method,party_slot,customers(first_name,last_name,email),payments(amount,status)')
+      .select('id,reference,total_amount,voucher_amount_used,people_count,payment_method,party_slot,customers(first_name,last_name,email),payments(amount,status,provider_reference)')
       .eq('visit_date', date).in('status', ['PAID', 'CONFIRMED']).eq('voucher_issued', false).is('deleted_at', null).order('created_at');
     if (error) throw error;
     if (preview === true) {

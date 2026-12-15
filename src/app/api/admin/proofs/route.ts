@@ -5,6 +5,7 @@ import { emailTicketsOnce } from '@/lib/ticketing';
 import { recordNotificationFailure } from '@/lib/voucher-email';
 import { FORCEABLE_FAILURES, isStaffUnpaidBooking, setBookingPaymentStatus, STAFF_HOLD_UNTIL } from '@/lib/booking-holds';
 import { isImportedPaymentRow, outstandingAfterPayments } from '@/lib/imported-payments';
+import { sendProofRejectedEmail } from '@/lib/eft-email';
 
 /** Hours a customer gets to upload a new proof after one is rejected. */
 const REUPLOAD_HOURS = 24;
@@ -66,7 +67,8 @@ export async function POST(request: Request) {
       const { count: otherPending, error: countError } = await supabase.from('payment_proofs')
         .select('id', { count: 'exact', head: true }).eq('booking_id', booking.id).eq('status', 'PENDING');
       if (countError) throw countError;
-      if (booking.status === 'PAYMENT_PENDING' && !otherPending) {
+      const reopened = booking.status === 'PAYMENT_PENDING' && !otherPending;
+      if (reopened) {
         // A booking staff made (Add booking tab) keeps its places until an admin or manager deletes it.
         const { error: bookingError } = await supabase.from('bookings').update({
           status: 'UNPAID',
@@ -75,8 +77,25 @@ export async function POST(request: Request) {
         }).eq('id', booking.id).eq('status', 'PAYMENT_PENDING');
         if (bookingError) throw bookingError;
       }
-      await writeAudit(user.id, 'REJECT_PROOF', 'payment_proof', proofId, { booking_id: booking.id, reference: booking.reference, reason: note || null });
-      return NextResponse.json({ success: true, status: 'REJECTED' });
+      // Tell the customer why, and how to send a new proof before the booking is released.
+      // (Any other booking, e.g. a duplicate proof on a paid one, is left for staff to follow up.)
+      let emailNote = '';
+      if (reopened) {
+        const customer = Array.isArray(booking.customers) ? booking.customers[0] : booking.customers;
+        if (!customer?.email) emailNote = ' No customer email on file, so contact the customer to send a new proof.';
+        else {
+          try {
+            await sendProofRejectedEmail(proofId);
+            emailNote = ' The customer was emailed the reason and asked to upload a new proof.';
+          } catch (emailError) {
+            console.error(`Proof rejected email failed for ${booking.reference}`, emailError);
+            await recordNotificationFailure('payment_proof', 'PROOF_REJECTED', customer.email, proofId, emailError);
+            emailNote = ' The email to the customer could not be sent; it is queued under Email retries.';
+          }
+        }
+      }
+      await writeAudit(user.id, 'REJECT_PROOF', 'payment_proof', proofId, { booking_id: booking.id, reference: booking.reference, reason: note || null, customer_emailed: emailNote.includes('was emailed') });
+      return NextResponse.json({ success: true, status: 'REJECTED', message: `Proof rejected.${emailNote}` });
     }
 
     // --- APPROVE ---

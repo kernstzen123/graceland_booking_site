@@ -6,7 +6,7 @@
  */
 import { compareSpots } from '@/lib/seating';
 import { staffNoteText } from '@/lib/booking-edit';
-import type { PaymentState, PaymentSummary } from '@/lib/imported-payments';
+import { isImportedPaymentRow, type PaymentState, type PaymentSummary } from '@/lib/imported-payments';
 
 export type SummaryItem = { quantity: number; metadata?: { itemId?: string; name?: string; party?: boolean; isPerson?: boolean } | null };
 export type SummaryBooking = {
@@ -22,7 +22,7 @@ export type SummaryBooking = {
   /** Booking notes (system marker lines such as WALK_IN are left out of the sheet). */
   notes?: string | null;
   /** Payments on the booking; for an imported booking, the payments staff recorded on it. */
-  payments?: Array<{ amount: number | string; status: string }> | null;
+  payments?: Array<{ amount: number | string; status: string; provider_reference?: string | null }> | null;
   customers?: { first_name?: string | null; last_name?: string | null } | Array<{ first_name?: string | null; last_name?: string | null }> | null;
   booking_items?: SummaryItem[] | null;
   booking_spots?: Array<{ venue_spots?: { number: string; type: string } | Array<{ number: string; type: string }> | null }> | null;
@@ -67,6 +67,9 @@ function countItems(items: SummaryItem[]) {
 export type BookingPayment = { total: number; paid: number; owing: number; unpaid: boolean; imported: boolean };
 export type PaymentFields = Pick<SummaryBooking, 'total_amount' | 'status' | 'payment_method' | 'amount_due' | 'voucher_amount_used' | 'payments'>;
 
+/** True when the booking has payment lines and every one was recorded by staff on the booking details page. */
+const handRecordedOnly = (booking: PaymentFields) => Boolean(booking.payments?.length) && booking.payments!.every(isImportedPaymentRow);
+
 export function bookingPayment(booking: PaymentFields): BookingPayment {
   // Imported bookings were paid (or part-paid) outside the system: only the payments recorded on them count.
   // Any other booking was paid its amount due, or more if staff recorded payments on it after it was edited;
@@ -74,14 +77,17 @@ export function bookingPayment(booking: PaymentFields): BookingPayment {
   const imported = booking.payment_method === 'IMPORTED';
   // A booking that is not paid yet has only the payments recorded on it (e.g. a deposit) and owes the rest.
   const unpaid = Boolean(booking.status) && !['PAID', 'CONFIRMED'].includes(booking.status as string);
+  // A booking whose payment lines were all recorded by staff (e.g. a deposit and then the rest) was paid
+  // exactly those payments, so removing one leaves it owing again.
+  const handRecorded = handRecordedOnly(booking);
   const cents = (value: number) => Math.round(value * 100) / 100;
   const total = Number(booking.total_amount) || 0;
   const recorded = cents((booking.payments || []).filter(payment => payment.status === 'COMPLETE').reduce((sum, payment) => sum + Number(payment.amount), 0));
   const toPay = Math.max(0, total - (Number(booking.voucher_amount_used) || 0));
   const owing = imported ? Math.max(0, cents(total - recorded))
-    : unpaid ? Math.max(0, cents(toPay - recorded))
+    : unpaid || handRecorded ? Math.max(0, cents(toPay - recorded))
       : Math.max(0, cents(toPay - Math.max(Number(booking.amount_due ?? toPay) || 0, recorded)));
-  const paid = imported || unpaid ? recorded : cents(total - owing);
+  const paid = imported || unpaid || handRecorded ? recorded : cents(total - owing);
   return { total, paid, owing, unpaid, imported };
 }
 
@@ -97,7 +103,7 @@ export function bookingBalance(booking: PaymentFields): PaymentSummary {
   const { owing, unpaid, imported } = bookingPayment(booking);
   const total = cents(Math.max(0, (Number(booking.total_amount) || 0) - (Number(booking.voucher_amount_used) || 0)));
   const recorded = cents((booking.payments || []).filter(payment => payment.status === 'COMPLETE').reduce((sum, payment) => sum + Number(payment.amount), 0));
-  const paid = imported || unpaid ? recorded : Math.max(recorded, cents(total - owing));
+  const paid = imported || unpaid || handRecordedOnly(booking) ? recorded : Math.max(recorded, cents(total - owing));
   const overpaid = cents(Math.max(0, paid - total));
   const state: PaymentState = paid <= 0 && total > 0 ? 'UNPAID' : overpaid > 0 ? 'OVERPAID' : owing > 0 ? 'PARTIAL' : 'PAID';
   return { total, paid, outstanding: owing, overpaid, state };

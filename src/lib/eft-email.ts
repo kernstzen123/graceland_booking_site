@@ -105,3 +105,70 @@ export async function sendEftInstructions(bookingId: string) {
   });
   return { customerEmail };
 }
+
+/**
+ * Tell the customer their proof of payment was rejected, why, and how to send a
+ * new one before their booking is released. Only sent while the booking is
+ * unpaid and still held (the proofs page puts it back to unpaid when it rejects
+ * the proof); otherwise staff contact the customer themselves.
+ */
+export async function sendProofRejectedEmail(proofId: string) {
+  const { data: proof, error } = await supabase
+    .from('payment_proofs')
+    .select('id, status, admin_notes, bookings(id, reference, status, total_amount, amount_due, visit_date, expires_at, deleted_at, customers(first_name, email))')
+    .eq('id', proofId)
+    .maybeSingle();
+  if (error) throw error;
+  const booking = proof && (Array.isArray(proof.bookings) ? proof.bookings[0] : proof.bookings);
+  if (!proof || proof.status !== 'REJECTED' || !booking) throw new EftEmailRefused('This proof of payment is no longer rejected, so no email was sent.');
+  const held = booking.status === 'UNPAID' && !booking.deleted_at && Boolean(booking.expires_at) && new Date(booking.expires_at as string).getTime() > Date.now();
+  if (!held) throw new EftEmailRefused('This booking is no longer waiting for a new proof of payment, so no email was sent. Contact the customer directly if needed.');
+  const customer = Array.isArray(booking.customers) ? booking.customers[0] : booking.customers;
+  const customerEmail = customer?.email || '';
+  if (!customerEmail) throw new EftEmailRefused('This booking has no customer email address.');
+
+  const ref = booking.reference;
+  const payableAmount = Number(booking.amount_due ?? booking.total_amount);
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  if (process.env.NODE_ENV === 'production' && !appUrl.startsWith('https://')) throw new Error('NEXT_PUBLIC_APP_URL must use HTTPS in production');
+  const uploadUrl = `${appUrl}/upload-proof?ref=${encodeURIComponent(ref)}`;
+  const deadline = isOpenEndedHold(booking.expires_at)
+    ? 'Please upload a new proof of payment before your visit.'
+    : `Please upload a new proof of payment by <strong>${escapeHtml(formatJohannesburgDateTime(booking.expires_at as string))}</strong>. If we have not received it by then, the booking will be released.`;
+  const reason = String(proof.admin_notes || '').trim();
+  const { supportEmail, supportPhone } = await getBusinessSettings();
+  const bankRow = (label: string, value: string) => `<tr><td style="color:#64748b;">${label}</td><td style="text-align:right;font-weight:600;">${escapeHtml(value)}</td></tr>`;
+  const html = renderEmailLayout({
+    supportEmail,
+    supportPhone,
+    preheader: `We could not confirm the payment for booking ${ref}`,
+    bodyHtml: `
+      ${statusBadge('ACTION NEEDED', 'amber')}
+      <h1 style="margin:0 0 4px;font-size:20px;color:#0f172a;">We could not confirm your payment</h1>
+      <p style="margin:0 0 18px;color:#64748b;font-size:13px;">Booking reference ${escapeHtml(ref)}</p>
+      <p>Hi ${escapeHtml(customer?.first_name || 'there')},</p>
+      <p>We checked the proof of payment you sent for your visit on <strong>${escapeHtml(booking.visit_date || 'the date you booked')}</strong>, but we could not match it to a payment for this booking, so your booking is not confirmed yet.</p>
+      ${reason ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:12px 16px;margin:0 0 18px;"><p style="margin:0;color:#92400e;font-size:14px;"><strong>Reason:</strong> ${escapeHtml(reason)}</p></div>` : ''}
+      ${Number.isFinite(payableAmount) && payableAmount > 0 ? calloutBox({ label: 'Amount to pay', value: `R ${escapeHtml(payableAmount.toFixed(2))}`, tone: 'amber' }) : ''}
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border-radius:10px;margin:0 0 18px;">
+        <tr><td style="padding:16px 20px;">
+          <p style="margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#64748b;">Banking Details</p>
+          <table role="presentation" width="100%" cellpadding="4" cellspacing="0" style="font-size:14px;color:#0f172a;">
+            ${bankRow('Bank', BANK_DETAILS.bank)}
+            ${bankRow('Account Name', BANK_DETAILS.accountName)}
+            ${bankRow('Account Number', BANK_DETAILS.accountNumber)}
+            ${bankRow('Branch Code', BANK_DETAILS.branchCode)}
+          </table>
+        </td></tr>
+      </table>
+      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 16px;margin:0 0 18px;">
+        <p style="margin:0;color:#b91c1c;font-size:13px;"><strong>Important:</strong> Use <strong>${escapeHtml(ref)}</strong> as your payment reference so we can match your payment.</p>
+      </div>
+      <p>${deadline}</p>
+      ${buttonHtml(uploadUrl, 'Upload a New Proof of Payment')}
+      <p style="font-size:13px;color:#64748b;">If you believe this is a mistake, please reply to this email or contact us and we will help.</p>
+    `,
+  });
+  await sendEmail({ to: customerEmail, subject: `Action needed: payment for booking ${ref}`, html, replyTo: supportEmail });
+  return { customerEmail };
+}

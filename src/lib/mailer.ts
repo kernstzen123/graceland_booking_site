@@ -91,9 +91,27 @@ export async function sendEmail(message: EmailMessage) {
  * Settings → Email retries. Never throws.
  */
 export async function recordNotificationFailure(entityType: string, type: string, recipient: string, entityId: string, error: unknown) {
+  const errorMessage = (error instanceof Error ? error.message : 'Unknown email error').slice(0, 1000);
+  // The same email failing again (e.g. PayFast retrying its notification) updates the waiting
+  // entry instead of adding another one to Email retries.
+  const { data: open, error: findError } = await supabase.from('notification_failures').select('id,attempts')
+    .eq('notification_type', type).eq('entity_id', entityId).is('resolved_at', null)
+    .order('created_at', { ascending: false }).limit(1);
+  if (!findError && open?.length) {
+    const { error: updateError } = await supabase.from('notification_failures')
+      .update({ recipient, error_message: errorMessage, attempts: Number(open[0].attempts || 0) + 1 }).eq('id', open[0].id);
+    if (!updateError) return;
+    console.error('Could not update notification failure', updateError);
+  }
   const { error: insertError } = await supabase.from('notification_failures').insert({
-    notification_type: type, recipient, entity_type: entityType, entity_id: entityId,
-    error_message: (error instanceof Error ? error.message : 'Unknown email error').slice(0, 1000),
+    notification_type: type, recipient, entity_type: entityType, entity_id: entityId, error_message: errorMessage,
   });
   if (insertError) console.error('Could not record notification failure', insertError);
+}
+
+/** Marks waiting failures of this email as resolved once it has been sent another way (e.g. a PayFast retry). */
+export async function resolveNotificationFailures(type: string, entityId: string) {
+  const { error } = await supabase.from('notification_failures').update({ resolved_at: new Date().toISOString() })
+    .eq('notification_type', type).eq('entity_id', entityId).is('resolved_at', null);
+  if (error) console.error('Could not resolve notification failures', error);
 }

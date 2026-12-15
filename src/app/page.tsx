@@ -66,6 +66,8 @@ export default function Home() {
   const [paymentFailure, setPaymentFailure] = useState<{ expired: boolean; message: string } | null>(null);
   const [appliedVoucher, setAppliedVoucher] = useState<{ code: string; amountUsed: number; amountDue: number; remainingBalance: number } | null>(null);
   const [voucherRemainingBalance, setVoucherRemainingBalance] = useState<number | null>(null);
+  // The booking was paid in full with a voucher (no PayFast payment), for the success page wording.
+  const [paidByVoucher, setPaidByVoucher] = useState(false);
   const [selectedSpotIds, setSelectedSpotIds] = useState<string[]>([]);
   const [seatingDone, setSeatingDone] = useState(false);
   const [serverAmountDue, setServerAmountDue] = useState<number | null>(null);
@@ -109,6 +111,7 @@ export default function Home() {
     paymentPollingActive.current = false;
     window.history.replaceState({}, '', '/');
     setStep(1);
+    setPaidByVoucher(false);
     setSelectedDate(null);
     setSelections({});
     setSelectedSpecials([]);
@@ -306,6 +309,7 @@ export default function Home() {
         alert(`Your voucher no longer covers the whole booking. R ${booking.amountDue.toFixed(2)} is still due: please choose how to pay it.`);
         return;
       }
+      setPaidByVoucher(true);
       setStep(8);
     } finally {
       setPaying(false);
@@ -542,7 +546,7 @@ export default function Home() {
         <div className="card" style={{ maxWidth: '600px', margin: '0 auto', textAlign: 'center', padding: '3rem 2rem' }}>
           <h2 style={{ fontSize: '2rem', marginBottom: '1.5rem', color: 'var(--success)' }}>Payment Successful!</h2>
           <p style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>
-            Thank you for your booking. Your payment has been securely received via PayFast.
+            {paidByVoucher ? 'Thank you for your booking. It has been paid in full with your voucher.' : 'Thank you for your booking. Your payment has been securely received via PayFast.'}
           </p>
           <div style={{ backgroundColor: '#ecfdf5', padding: '1.5rem', borderRadius: '0.5rem', marginBottom: '2rem', border: '1px solid #a7f3d0' }}>
             <p style={{ fontSize: '1.1rem', color: '#065f46' }}>
