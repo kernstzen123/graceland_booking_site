@@ -16,8 +16,13 @@ import { maxTablesFor } from '@/lib/seating';
 
 export async function POST(request: Request) {
   try {
-    if (!(await checkRateLimit(request, 'booking', 10, 60))) return NextResponse.json({ success: false, error: 'Too many booking attempts. Please wait a minute and try again.' }, { status: 429 });
     const body = await request.json();
+    // Checking a booking before the payment step (preview) saves nothing and has its own, higher
+    // limit, so customers who check first do not use up the limit for creating bookings.
+    const rateLimited = body?.preview === true
+      ? !(await checkRateLimit(request, 'booking-preview', 30, 60))
+      : !(await checkRateLimit(request, 'booking', 10, 60));
+    if (rateLimited) return NextResponse.json({ success: false, error: 'Too many booking attempts. Please wait a minute and try again.' }, { status: 429 });
     const { selectedDate, selections, customerDetails, totalAmount, party, spotIds, idempotencyKey, voucherCode, termsAccepted, privacyAccepted, attendeeNames, specials: requestedSpecials } = body;
     if (!selectedDate || (!selections && !(Array.isArray(requestedSpecials) && requestedSpecials.length)) || !customerDetails?.email || Number(totalAmount) < 0) {
       throw new Error('Missing or invalid booking details');
@@ -170,6 +175,12 @@ export async function POST(request: Request) {
       const hutSpots = requestedSpots.filter(spot => spot.type === 'hut');
       if (tableSpots.length !== selectedTableCount || hutSpots.length !== requiredHutCount) throw new Error('Please select the correct number and type of seating spots.');
     }
+
+    // The booking page checks the booking with `preview` before showing the
+    // payment step, without saving anything: the booking (and the places, huts
+    // and tables it holds) is only created once the customer chooses how to
+    // pay, so people who only look at the price do not block other customers.
+    if (body.preview === true) return NextResponse.json({ success: true, preview: true, total: serverTotal });
 
     // 2. Generate a unique booking reference using crypto for sufficient entropy.
     // 8 alphanumeric characters ≈ 41 bits of entropy vs the old 6-digit (~20 bit) format.

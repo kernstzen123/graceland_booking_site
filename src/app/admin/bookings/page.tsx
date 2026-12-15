@@ -16,7 +16,7 @@ import { bookingBalance } from '@/lib/daily-summary';
 type Customer = { first_name: string; last_name: string; email: string; phone: string };
 type Payment = { id: string; amount: number; method: string; status: string; provider_reference: string | null; created_at: string };
 type Booking = { id: string; reference: string; visit_date: string; party_slot?: string | null; expires_at?: string | null; status: string; payment_method: string | null; total_amount: number; amount_due?: number | null; people_count: number; created_at: string; refunded_at?: string | null; voucher_issued?: boolean; voucher_amount_used?: number | null; deleted_at?: string | null; delete_reason?: string | null; attention_reason?: string | null; attention_at?: string | null; notes?: string | null; customers?: Customer | Customer[]; booking_items?: Array<{ id?: string; quantity: number; price_per_unit?: number; subtotal: number; metadata: { name?: string; itemId?: string; isPerson?: boolean; party?: boolean } | null; packages?: Array<{ name: string }>; huts?: Array<{ name: string }> }>; booking_spots?: Array<{ spot_id?: string; venue_spots?: { number: string; type: string } | null }>; tickets?: Array<{ id: string; ticket_uid: string; status: string }>; payments?: Payment[] };
-type ListBooking = Pick<Booking, 'id' | 'reference' | 'visit_date' | 'status' | 'payment_method' | 'total_amount' | 'people_count' | 'created_at' | 'voucher_issued' | 'attention_reason' | 'deleted_at'> & { customers?: Partial<Customer> };
+type ListBooking = Pick<Booking, 'id' | 'reference' | 'visit_date' | 'status' | 'payment_method' | 'total_amount' | 'people_count' | 'created_at' | 'voucher_issued' | 'attention_reason' | 'deleted_at' | 'expires_at'> & { customers?: Partial<Customer> };
 type Action = 'resend_tickets' | 'delete' | 'purge' | 'mark_paid' | 'refund' | 'cancel_ticket' | 'resolve_attention';
 /** Notes typed by staff, without the system's markers (IMPORTED_FROM_BOOK, WALK_IN, …). */
 const staffNotes = (notes?: string | null) => staffNoteText(notes);
@@ -31,8 +31,11 @@ const CANCELLATION_FEES = [
 ];
 /** Bookings that can still be edited: paid, or waiting for payment and still holding their places (not cancelled, refunded or deleted). */
 /** An unpaid booking that still holds its places: it can be edited and take part-payments (e.g. a deposit). */
-const isHoldingUnpaid = (booking: Booking) => booking.status === 'PAYMENT_PENDING'
+const isHoldingUnpaid = (booking: Pick<Booking, 'status' | 'expires_at'>) => booking.status === 'PAYMENT_PENDING'
   || (booking.status === 'UNPAID' && Boolean(booking.expires_at) && new Date(booking.expires_at as string).getTime() > Date.now());
+/** An online booking that was not paid in time: its places, hut or table were released and other customers can book them. */
+const holdExpired = (booking: Pick<Booking, 'status' | 'expires_at' | 'deleted_at'>) => !booking.deleted_at && ['UNPAID', 'PAYMENT_FAILED'].includes(booking.status) && !isHoldingUnpaid(booking);
+const HOLD_EXPIRED_LABEL = 'Hold expired — hut/table released';
 const isEditable = (booking: Booking) => !booking.deleted_at && !booking.voucher_issued && (PAID_STATUSES.includes(booking.status) || isHoldingUnpaid(booking));
 /**
  * What a voucher refund is based on: the payments actually received (as the
@@ -301,7 +304,7 @@ function BookingsPage() {
     <div className={`admin-panels${selected ? ' has-detail' : ''}`}>
       <div style={{ display: 'grid', gap: '0.75rem', alignContent: 'start' }}>
         {total > 0 && <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} of {total} bookings</p>}
-        {bookings.map(booking => <button key={booking.id} onClick={() => openBooking(booking.id)} aria-busy={loadingDetail === booking.id} style={{ textAlign: 'left', background: selected?.id === booking.id ? '#e0f2fe' : 'white', border: '1px solid var(--border-color)', borderRadius: 10, padding: '1rem', opacity: loadingDetail === booking.id ? 0.6 : 1 }}><strong style={{ color: 'var(--primary)' }}>{booking.reference}</strong><p>{booking.customers?.first_name} {booking.customers?.last_name}</p><p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{booking.visit_date} · R {Number(booking.total_amount).toFixed(2)} · {booking.voucher_issued ? 'Voucher issued' : booking.status}</p>{(booking.attention_reason || booking.deleted_at) && <p style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>{booking.attention_reason && <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: 999, background: 'var(--danger-bg)', color: 'var(--danger-text)' }}>Needs attention</span>}{booking.deleted_at && <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: 999, background: '#e2e8f0', color: '#475569' }}>Deleted</span>}</p>}</button>)}
+        {bookings.map(booking => <button key={booking.id} onClick={() => openBooking(booking.id)} aria-busy={loadingDetail === booking.id} style={{ textAlign: 'left', background: selected?.id === booking.id ? '#e0f2fe' : 'white', border: '1px solid var(--border-color)', borderRadius: 10, padding: '1rem', opacity: loadingDetail === booking.id ? 0.6 : 1 }}><strong style={{ color: 'var(--primary)' }}>{booking.reference}</strong><p>{booking.customers?.first_name} {booking.customers?.last_name}</p><p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{booking.visit_date} · R {Number(booking.total_amount).toFixed(2)} · {booking.voucher_issued ? 'Voucher issued' : booking.status}</p>{(booking.attention_reason || booking.deleted_at || holdExpired(booking)) && <p style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>{booking.attention_reason && <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: 999, background: 'var(--danger-bg)', color: 'var(--danger-text)' }}>Needs attention</span>}{holdExpired(booking) && <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: 999, background: '#e2e8f0', color: '#475569' }}>{HOLD_EXPIRED_LABEL}</span>}{booking.deleted_at && <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: 999, background: '#e2e8f0', color: '#475569' }}>Deleted</span>}</p>}</button>)}
         {total > pageSize && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <button className="btn" disabled={page <= 1} onClick={() => reload(page - 1)} style={{ border: '1px solid var(--border-color)' }}>← Newer</button>
           <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Page {page} of {Math.ceil(total / pageSize)}</span>
@@ -493,6 +496,10 @@ function BookingDetail({ booking, onAction, onSaveEdit, onRecordPayment, onRemov
       <div><p style={{ color: 'var(--primary)', fontWeight: 700 }}>{booking.reference}</p><h2>{isParty ? 'Birthday party booking' : 'Booking details'}</h2></div>
       <span style={{ padding: '0.35rem 0.65rem', borderRadius: 20, background: isDeleted ? '#e2e8f0' : booking.voucher_issued ? '#dbeafe' : booking.status === 'PAID' ? '#dcfce7' : '#fef3c7' }}>{isDeleted ? 'Deleted' : booking.voucher_issued ? 'Voucher issued' : booking.status}</span>
     </div>
+    {holdExpired(booking) && <div className="callout" style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', color: '#334155' }}>
+      <p><strong>{HOLD_EXPIRED_LABEL}</strong></p>
+      <p>This booking was not paid in time, so its places{spots.length ? ` and ${spots.map(spot => spotLabel(spot!.type, spot!.number)).join(', ')}` : ''} were released and other customers can book them. If the customer still pays, availability is checked again first.</p>
+    </div>}
     {booking.attention_reason && <div className="callout callout-danger" role="alert">
       <p><strong>Needs attention{booking.attention_at ? ` · ${new Date(booking.attention_at).toLocaleString()}` : ''}</strong></p>
       <p style={{ whiteSpace: 'pre-line' }}>{booking.attention_reason}</p>
@@ -523,7 +530,7 @@ function BookingDetail({ booking, onAction, onSaveEdit, onRecordPayment, onRemov
       {isParty && <p><strong>Party time slot:</strong> {booking.party_slot || 'Not set'}</p>}
       <p><strong>Total:</strong> R {Number(booking.total_amount).toFixed(2)}</p>
       <p><strong>People:</strong> {booking.people_count}</p>
-      {spots.length > 0 && <p><strong>Seating:</strong> {spots.map(s => `${s?.type === 'hut' ? 'Hut' : 'Table'} ${s?.number}`).join(', ')}</p>}
+      {spots.length > 0 && <p><strong>Seating:</strong> {spots.map(s => `${s?.type === 'hut' ? 'Hut' : 'Table'} ${s?.number}`).join(', ')}{holdExpired(booking) ? ' (released: hold expired)' : ''}</p>}
       <p><strong>Payment:</strong> {booking.payment_method || 'Pending'}</p>
       {booking.refunded_at && <p><strong>Voucher issued:</strong> {new Date(booking.refunded_at).toLocaleString()}</p>}
     </div>

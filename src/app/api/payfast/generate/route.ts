@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     if (process.env.NODE_ENV === 'production' && !appUrl.startsWith('https://')) throw new Error('NEXT_PUBLIC_APP_URL must use HTTPS in production');
     if (!payfast_url.startsWith('https://')) throw new Error('PAYFAST_URL must use HTTPS');
 
-    // Keep the places for the next 15 minutes while the customer is on PayFast.
+    // Keep the places (and any hut or table) for the next 30 minutes while the customer is on PayFast.
     // A booking whose reservation already lapsed (or whose last payment failed)
     // is only revived if the date, seating and voucher are all still available.
     const hold = await holdBookingForPayment(booking.id, PAYFAST_HOLD_MINUTES);
