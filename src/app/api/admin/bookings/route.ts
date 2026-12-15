@@ -99,7 +99,7 @@ export async function POST(request: Request) {
     if (action === 'refund') return NextResponse.json({ success: false, error: 'Use "Voucher refund" on the booking. Only admins can issue refunds.' }, { status: 400 });
     if (typeof bookingId !== 'string' || !bookingId || !ACTIONS.includes(action)) return NextResponse.json({ success: false, error: 'Invalid booking action' }, { status: 400 });
     const { data: booking, error } = await supabase.from('bookings')
-      .select('id,reference,status,total_amount,amount_due,payment_method,sold_by,expires_at,attention_reason,visit_date,customer_id,notes,people_count,voucher_amount_used,voucher_issued,deleted_at,party_slot,qr_token,customers(first_name,last_name,email,phone),tickets(id,ticket_uid,status),payments(id,amount,method,status,provider_reference),booking_spots(spot_id,venue_spots(number,type))')
+      .select('id,reference,status,total_amount,amount_due,payment_method,sold_by,expires_at,attention_reason,visit_date,customer_id,notes,people_count,voucher_amount_used,voucher_issued,deleted_at,party_slot,qr_token,customers(first_name,last_name,email,phone),tickets(id,ticket_uid,status,package_id),payments(id,amount,method,status,provider_reference),booking_spots(spot_id,venue_spots(number,type))')
       .eq('id', bookingId).maybeSingle();
     if (error) throw error;
     if (!booking) return NextResponse.json({ success: false, error: 'Booking not found' }, { status: 404 });
@@ -429,12 +429,30 @@ export async function POST(request: Request) {
         const hasUsed = (booking.tickets || []).some(ticket => ticket.status === 'USED');
         if (hasUsed) ticketNote = ' Some tickets were already scanned, so the tickets were left as they are.';
         else {
+          // Tickets staff invalidated stay invalidated: the same number of the new tickets, of the same pass, are cancelled again.
+          const invalidated = (booking.tickets || []).filter(ticket => ticket.status === 'CANCELLED').map(ticket => (ticket as { package_id?: string | null }).package_id ?? null);
           const { error: clearError } = await supabase.from('tickets').delete().eq('booking_id', booking.id);
           if (clearError) throw clearError;
           const finalCustomer = newCustomer || customer;
           const name = [finalCustomer?.first_name, finalCustomer?.last_name].filter(Boolean).join(' ') || 'Customer';
-          try { await generateTicketsAndSendEmail(booking.id, finalCustomer?.email || '', name, { sendEmail: false }); }
-          catch (ticketError) { console.error('Could not rebuild tickets after editing', booking.reference, ticketError); ticketNote = ' The tickets could not be rebuilt. Try saving again.'; }
+          try {
+            await generateTicketsAndSendEmail(booking.id, finalCustomer?.email || '', name, { sendEmail: false });
+            if (invalidated.length) {
+              const { data: rebuilt, error: rebuiltError } = await supabase.from('tickets').select('id,package_id').eq('booking_id', booking.id).eq('status', 'VALID');
+              if (rebuiltError) throw rebuiltError;
+              const available = [...(rebuilt || [])];
+              const toCancel: string[] = [];
+              for (const packageId of invalidated) {
+                const index = available.findIndex(ticket => (ticket.package_id ?? null) === packageId);
+                if (index >= 0) toCancel.push(available.splice(index, 1)[0].id);
+              }
+              if (toCancel.length) {
+                const { error: cancelError } = await supabase.from('tickets').update({ status: 'CANCELLED' }).in('id', toCancel);
+                if (cancelError) throw cancelError;
+                ticketNote = ` ${toCancel.length} invalidated ticket${toCancel.length === 1 ? ' stays' : 's stay'} invalidated.`;
+              }
+            }
+          } catch (ticketError) { console.error('Could not rebuild tickets after editing', booking.reference, ticketError); ticketNote = ' The tickets could not be rebuilt. Try saving again.'; }
         }
       }
 

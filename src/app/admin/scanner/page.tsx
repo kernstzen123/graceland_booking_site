@@ -708,6 +708,9 @@ export default function Scanner() {
               <p style={{ color: '#94a3b8', marginTop: 4 }}>
                 {card.card.reference} · {shortDate(card.card.visitDate)} · {card.card.partySlot ? <strong style={{ color: '#f9a8d4' }}>Birthday party {card.card.partySlot}</strong> : 'Day visit'}
               </p>
+              {card.card.closed && (
+                <p style={{ marginTop: 6, color: '#fca5a5', fontSize: '0.85rem', fontWeight: 700 }}>● {card.card.closed.toUpperCase()}</p>
+              )}
               {card.card.unpaid && (
                 <p style={{ marginTop: 6, color: '#fca5a5', fontSize: '0.85rem', fontWeight: 700 }}>
                   ● NOT PAID{card.card.owing > 0 ? ` — owes ${rands(card.card.owing)}` : ''}{card.card.paid > 0 ? ` (${rands(card.card.paid)} paid)` : ''}
@@ -731,7 +734,7 @@ export default function Scanner() {
                   </>}
                   <p style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 700, marginTop: card.card.names.length ? 10 : 0 }}>TOTAL</p>
                   <p style={{ fontSize: '1.1rem', fontWeight: 800 }}>
-                    {rands(card.card.total)} · <span style={{ color: card.card.unpaid || card.card.owing > 0 ? '#fca5a5' : '#6ee7b7' }}>{card.card.unpaid ? 'NOT PAID' : card.card.owing > 0 ? `owes ${rands(card.card.owing)}` : 'Paid'}</span>
+                    {rands(card.card.total)} · <span style={{ color: card.card.closed || card.card.unpaid || card.card.owing > 0 ? '#fca5a5' : '#6ee7b7' }}>{card.card.closed ? card.card.closed : card.card.unpaid ? 'NOT PAID' : card.card.owing > 0 ? `owes ${rands(card.card.owing)}` : 'Paid'}</span>
                   </p>
                 </div>
               </div>

@@ -60,6 +60,8 @@ export type BookingCard = {
   owing: number;
   /** Not paid yet (it may have a deposit): the scanner shows a NOT PAID warning. */
   unpaid: boolean;
+  /** Set when the booking was refunded, cancelled or deleted (it shows this instead of what is owed). */
+  closed?: string | null;
   notes: string;
   /** Meal vouchers on the booking (they have their own QR codes for the kitchen). */
   meals: number;
@@ -96,6 +98,10 @@ export function buildBookingCard(row: BookingCardRow, now = Date.now()): Booking
   const tickets = (row.tickets || []).filter(ticket => ticket.status !== 'CANCELLED');
   const personPasses = items.reduce((sum, item) => sum + (item.metadata?.isPerson || first(item.packages) ? Number(item.quantity) || 0 : 0), 0);
   const { total, paid, owing, unpaid } = bookingPayment(row);
+  // A refunded, cancelled or deleted booking owes nothing: say what happened to it instead.
+  const closed = row.voucher_issued ? 'Refunded (voucher issued)'
+    : ['CANCELLED', 'REFUNDED'].includes(row.status) ? 'Cancelled'
+      : row.deleted_at ? 'Deleted' : null;
   return {
     bookingId: row.id,
     reference: row.reference,
@@ -109,9 +115,10 @@ export function buildBookingCard(row: BookingCardRow, now = Date.now()): Booking
     seating: spots.sort(compareSpots).map(spot => spotLabel(spot.type, spot.number)),
     names,
     total,
-    paid,
-    owing,
-    unpaid,
+    paid: closed ? 0 : paid,
+    owing: closed ? 0 : owing,
+    unpaid: closed ? false : unpaid,
+    closed,
     notes: staffNoteText(row.notes),
     meals: (row.meal_vouchers || []).filter(meal => meal.status !== 'CANCELLED').length,
     people: tickets.length || personPasses,
