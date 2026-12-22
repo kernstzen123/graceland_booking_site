@@ -27,7 +27,7 @@ export function BookingSummary({ selectedDate, selections, specials, party, pric
   const [availableSpecials, setAvailableSpecials] = React.useState<Special[]>([]);
   React.useEffect(() => {
     let cancelled = false;
-    fetch(`/api/specials?date=${encodeURIComponent(selectedDate)}`, { cache: 'no-store' })
+    fetch(`/api/specials?date=${encodeURIComponent(selectedDate)}`)
       .then(response => (response.ok ? response.json() : []))
       .then(data => { if (!cancelled && Array.isArray(data)) setAvailableSpecials(data); })
       .catch(() => {});

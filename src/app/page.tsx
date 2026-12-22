@@ -100,7 +100,7 @@ export default function Home() {
   useEffect(() => {
     // Admins can change prices; load the live list so the basket matches what the server charges.
     let cancelled = false;
-    fetch('/api/prices', { cache: 'no-store' })
+    fetch('/api/prices')
       .then(response => response.ok ? response.json() : Promise.reject(new Error('Prices unavailable')))
       .then(data => { if (!cancelled && data.prices) setPrices(data.prices); })
       .catch(() => { /* keep the default prices; the server rejects a stale total with a refresh prompt */ });

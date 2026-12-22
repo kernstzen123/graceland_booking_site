@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import type { Special } from '@/lib/specials';
+import { publicCdnCacheHeaders } from '@/lib/cdn-cache';
 import { specialsSoldOn, specialValidOnWeekday } from '@/lib/specials-server';
 
 /**
@@ -35,7 +36,8 @@ export async function GET(request: Request) {
       .map(special => ({ ...special, remaining: special.stock_limit === null ? null : Math.max(0, special.stock_limit - (sold.get(special.id) || 0)) }))
       .filter(special => special.remaining === null || special.remaining > 0);
 
-    return NextResponse.json(available, { headers: { 'Cache-Control': 'no-store' } });
+    // Kept by the CDN for a minute; the booking API checks each special's stock again live.
+    return NextResponse.json(available, { headers: publicCdnCacheHeaders });
   } catch (error) {
     console.error('Error fetching specials:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

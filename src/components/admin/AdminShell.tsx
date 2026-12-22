@@ -50,7 +50,8 @@ const TABS: Record<Role, string[]> = {
 };
 
 const ROLE_NAMES: Record<Role, string> = { ADMIN: 'Admin', MANAGER: 'Manager', SCANNER: 'Gate staff' };
-const COUNTS_REFRESH_MS = 60_000;
+// Badges refresh every 3 minutes while the tab is in view (each refresh is a server request).
+const COUNTS_REFRESH_MS = 3 * 60_000;
 
 const isActive = (pathname: string, href: string) => (href === '/admin' ? pathname === '/admin' : pathname === href || pathname.startsWith(`${href}/`));
 
@@ -77,12 +78,26 @@ export function AdminShell({ role, email, offlineMode, onSignOut, children }: { 
     } catch { /* badges are a convenience; ignore network errors */ }
   }, [canManage, offlineMode]);
 
-  // Refresh the badges on each page change and every minute.
+  // Refresh the badges on each page change, every 3 minutes while the tab is
+  // in view, and as soon as staff come back to a tab that was hidden. A hidden
+  // tab (minimised, or behind another tab) makes no requests.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- setState happens after the request
-    loadCounts();
-    const timer = window.setInterval(loadCounts, COUNTS_REFRESH_MS);
-    return () => window.clearInterval(timer);
+    let lastLoad = 0;
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      lastLoad = Date.now();
+      loadCounts();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastLoad >= COUNTS_REFRESH_MS) refresh();
+    };
+    refresh();
+    const timer = window.setInterval(refresh, COUNTS_REFRESH_MS);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [loadCounts, pathname]);
 
   // Close the phone menu after navigating, and with Escape.

@@ -1,10 +1,21 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
+import { canonicalRedirects, securityHeaders } from "./src/lib/security-headers";
+
+const isProduction = process.env.NODE_ENV === "production";
 
 const nextConfig: NextConfig = {
   // Do not advertise the framework in an X-Powered-By header.
   poweredByHeader: false,
+  // Security headers and the vercel.app redirect are applied by Vercel's
+  // routing layer, so they start no function (see src/lib/security-headers.ts).
+  async headers() {
+    return securityHeaders(isProduction);
+  },
+  async redirects() {
+    return canonicalRedirects();
+  },
   // Pin the project root: a stray package-lock.json in a parent folder must not
   // be mistaken for the workspace root.
   turbopack: {
