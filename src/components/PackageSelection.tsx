@@ -44,7 +44,7 @@ export function PackageSelection({ selectedDate, selections, specials, prices, p
     let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Resetting error state before async fetch
     setPartyError('');
-    fetch(`/api/specials?date=${encodeURIComponent(selectedDate)}`, { cache: 'no-store' })
+    fetch(`/api/specials?date=${encodeURIComponent(selectedDate)}`)
       .then(response => response.ok ? response.json() : [])
       .then(data => { if (!cancelled && Array.isArray(data)) setAvailableSpecials(data); })
       .catch(() => {});

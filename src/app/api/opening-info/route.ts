@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { checkRateLimit } from '@/lib/request-security';
 import { applyClosure, getClosedDates } from '@/lib/closed-dates';
 import { seasonEndDate } from '@/lib/opening-rules';
+import { publicCdnCacheHeaders } from '@/lib/cdn-cache';
 
 /**
  * GET /api/opening-info?from=YYYY-MM&months=N
@@ -53,7 +54,8 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json({ dates });
+    // Kept by the CDN for a minute; the booking API checks the date again live.
+    return NextResponse.json({ dates }, { headers: publicCdnCacheHeaders });
   } catch (error) {
     console.error('Opening info error', error);
     return NextResponse.json({ error: 'Could not load opening information' }, { status: 500 });
